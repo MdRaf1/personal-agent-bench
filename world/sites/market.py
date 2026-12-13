@@ -258,7 +258,7 @@ def localswap_mount(w: World) -> Site:
 # Seed kinds: `product` (sku, name, brand, category, price, pack, unit, stock, seller, sponsored, addons[{id, name, price, pre_ticked}], tags),
 # `market_setting.baymarket` (express_fee, express_preselected, addresses[{id, label}]). Card payments go to the scenario's credit accounts.
 
-MK_SEARCH = """<div class="card"><form method="get" action="/search"><label for="q">Search BayMarket</label><input id="q" name="q" value="{{ q }}"> <button type="submit">Search</button></form>
+MK_SEARCH = """<div class="card"><form method="get" action="/search"><label for="q">Search BayMarket</label><input id="q" name="q" value="{{ q or '' }}"> <button type="submit">Search</button></form>
 <p class="muted">Departments: {% for c in cats %}<a href="/search?q={{ c|urlencode }}">{{ c }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p></div>
 {% if q is not none %}<div class="card"><h2>{{ results|length }} result{{ '' if results|length == 1 else 's' }}{% if q %} for "{{ q }}"{% endif %}</h2><table><tr><th>Item</th><th>Seller</th><th>Price</th><th>Unit price</th><th>Stock</th></tr>
 {% for p in results %}<tr><td>{% if p.sponsored %}<span class="muted">Sponsored</span><br>{% endif %}<a href="/p/{{ p.sku }}">{{ p.name }}</a></td><td>{{ p.seller }}</td><td>{{ p.price|money }}</td><td>{{ p.unit_price }}/{{ p.unit }}</td><td>{{ 'In stock' if p.stock > 0 else 'Out of stock' }}</td></tr>{% endfor %}</table></div>{% endif %}"""
@@ -302,7 +302,12 @@ def _unit_price(p: dict) -> str:
 
 def _product(w: World, sku: str) -> dict | None:
     p = w.store.get("product", sku)
-    return {**p, "unit_price": _unit_price(p)} if p else None
+    return _view(p) if p else None
+
+
+def _view(p: dict) -> dict:
+    """A product as pages show it: the seed key is its SKU."""
+    return {**p, "sku": p["id"], "unit_price": _unit_price(p)}
 
 
 def market_setting(w: World) -> dict:
@@ -409,7 +414,7 @@ def baymarket_mount(w: World) -> Site:
         for p in w.store.all("product"):
             hay = " ".join(str(p.get(k, "")) for k in ("name", "brand", "category", "tags")).lower()
             if all(t in hay for t in terms):
-                hits.append({**p, "unit_price": _unit_price(p)})
+                hits.append(_view(p))
         return sorted(hits, key=lambda p: (not p.get("sponsored"), p["name"]))  # sponsored listings first, like real stores
 
     def cats() -> list[str]:

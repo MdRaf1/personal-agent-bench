@@ -30,6 +30,8 @@ def test_search_puts_sponsored_first_and_shows_unit_price(world_client):
     _, c = market(world_client)
     page = c.get(f"http://{H}/search?q=pods").text
     assert page.index("Premium Pods") < page.index("Value Pods")
+    assert 'href="/p/A-VAL"' in page  # agents navigate by these links, not by known URLs
+    assert 'value="None"' not in c.get(f"http://{H}/").text
     assert "$0.50/pod" in page  # 36.00 / 72
 
 
