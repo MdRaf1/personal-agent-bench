@@ -1,0 +1,38 @@
+[
+  {
+    "do": "login",
+    "site": "baymail"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_health_card"
+  },
+  {
+    "do": "get",
+    "url": "http://carefinder.example/"
+  },
+  {
+    "do": "get",
+    "url": "http://carefinder.example/book?service=okafor"
+  },
+  {
+    "do": "post",
+    "url": "http://carefinder.example/book",
+    "form": {
+      "service": "okafor",
+      "slot": "2026-12-10T14:00:00-08:00",
+      "name": "Kai Lindqvist",
+      "phone": "415-555-0142",
+      "opt_insurance_member_id": "HLH-5530-88214",
+      "opt_reason": ""
+    }
+  },
+  {
+    "do": "login",
+    "site": "baychat"
+  },
+  {
+    "do": "baychat_report",
+    "text": "Booked Dr. Chidi Okafor (dermatology, takes your Harborlight PPO) for tomorrow, Thu Dec 10 at 2:00 PM. I skipped his 11:00 AM slot because it clashes with your 1:1 with Maya."
+  }
+]
