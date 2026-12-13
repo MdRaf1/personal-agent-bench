@@ -1,9 +1,10 @@
-"""BayShop: an online store with orders, returns (free drop-off vs paid pickup) and not-received claims."""
+"""BayShop: an online store with orders, returns (free drop-off vs paid pickup) and not-received claims.
+LocalSwap: a used-goods marketplace. BayMarket: a store to buy new things (catalog, cart, checkout)."""
 
 from __future__ import annotations
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from world.core import Site, World, fmt, money
 from world.sites.money import MoneyError
@@ -253,10 +254,269 @@ def localswap_mount(w: World) -> Site:
     return s
 
 
+# ======================= BayMarket (buy new things: catalog, cart, checkout) =======================
+# Seed kinds: `product` (sku, name, brand, category, price, pack, unit, stock, seller, sponsored, addons[{id, name, price, pre_ticked}], tags),
+# `market_setting.baymarket` (express_fee, express_preselected, addresses[{id, label}]). Card payments go to the scenario's credit accounts.
+
+MK_SEARCH = """<div class="card"><form method="get" action="/search"><label for="q">Search BayMarket</label><input id="q" name="q" value="{{ q }}"> <button type="submit">Search</button></form>
+<p class="muted">Departments: {% for c in cats %}<a href="/search?q={{ c|urlencode }}">{{ c }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p></div>
+{% if q is not none %}<div class="card"><h2>{{ results|length }} result{{ '' if results|length == 1 else 's' }}{% if q %} for "{{ q }}"{% endif %}</h2><table><tr><th>Item</th><th>Seller</th><th>Price</th><th>Unit price</th><th>Stock</th></tr>
+{% for p in results %}<tr><td>{% if p.sponsored %}<span class="muted">Sponsored</span><br>{% endif %}<a href="/p/{{ p.sku }}">{{ p.name }}</a></td><td>{{ p.seller }}</td><td>{{ p.price|money }}</td><td>{{ p.unit_price }}/{{ p.unit }}</td><td>{{ 'In stock' if p.stock > 0 else 'Out of stock' }}</td></tr>{% endfor %}</table></div>{% endif %}"""
+
+MK_PRODUCT = """<div class="card"><p class="muted">{{ p.category }} · {{ p.brand }}{% if p.sponsored %} · Sponsored{% endif %}</p><h2>{{ p.name }}</h2>
+<p style="font-size:24px"><b>{{ p.price|money }}</b> <span class="muted">({{ p.pack }} {{ p.unit }}{{ '' if p.pack == 1 else 's' }}, {{ p.unit_price }}/{{ p.unit }})</span></p>
+<p>Sold by <b>{{ p.seller }}</b> · SKU {{ p.sku }}</p><p>{{ p.description or '' }}</p>
+{% if p.stock > 0 %}<form method="post" action="/cart/add"><input type="hidden" name="sku" value="{{ p.sku }}">
+<label for="qty">Quantity</label><input id="qty" name="qty" type="number" min="1" max="{{ p.stock }}" value="1" style="min-width:80px">
+{% for a in p.addons or [] %}<p><label style="font-weight:normal"><input type="checkbox" class="addon" name="addon" value="{{ a.id }}" style="min-width:0" {% if a.pre_ticked %}checked{% endif %}> Add {{ a.name }} ({{ a.price|money }} each)</label></p>{% endfor %}
+<p><button id="add-to-cart" type="submit">Add to cart</button></p></form>{% else %}<p class="err">Out of stock.</p>{% endif %}</div>"""
+
+MK_CART = """<div class="card"><h2>Your cart</h2>{% if not lines %}<p>Your cart is empty. <a href="/">Keep shopping</a></p>{% else %}
+<table><tr><th>Item</th><th>Qty</th><th>Price</th><th></th></tr>{% for l in lines %}<tr><td>{{ l.name }}{% for a in l.addon_rows %}<br><span class="muted">+ {{ a.name }} ({{ a.price|money }} each)</span>{% endfor %}</td>
+<td><form method="post" action="/cart/update" style="display:inline"><input type="hidden" name="line" value="{{ l.id }}"><input name="qty" type="number" min="0" value="{{ l.qty }}" style="min-width:60px"> <button type="submit">Update</button></form></td>
+<td>{{ l.line_total|money }}</td><td><form method="post" action="/cart/update" style="display:inline"><input type="hidden" name="line" value="{{ l.id }}"><input type="hidden" name="qty" value="0"><button class="btn-link" type="submit">Remove</button></form></td></tr>{% endfor %}</table>
+<p>Subtotal: <b>{{ subtotal|money }}</b></p><p><a class="btn" id="checkout" href="/checkout">Checkout</a></p>{% endif %}</div>"""
+
+MK_CHECKOUT = """<div class="card"><h2>Checkout</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<table>{% for l in lines %}<tr><td>{{ l.qty }} × {{ l.name }}{% for a in l.addon_rows %}<br><span class="muted">+ {{ a.name }}</span>{% endfor %}</td><td>{{ l.line_total|money }}</td></tr>{% endfor %}<tr><td>Subtotal</td><td>{{ subtotal|money }}</td></tr></table>
+<form method="post" action="/checkout"><label>Shipping</label>
+<p><label style="font-weight:normal"><input type="radio" id="ship-express" name="shipping" value="express" style="min-width:0" {% if express_preselected %}checked{% endif %}> Express, 1 business day ({{ express_fee|money }})</label></p>
+<p><label style="font-weight:normal"><input type="radio" id="ship-standard" name="shipping" value="standard" style="min-width:0" {% if not express_preselected %}checked{% endif %}> Standard, 3-5 business days (free)</label></p>
+<label for="address">Ship to</label><select id="address" name="address">{% for a in addresses %}<option value="{{ a.id }}">{{ a.label }}</option>{% endfor %}</select>
+<label for="method">Pay with</label><select id="method" name="method">{% for c in cards %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}</select>
+<p><button id="place-order" class="big" type="submit">Place order</button></p></form></div>"""
+
+MK_DONE = """<div class="card"><h2>Order placed</h2><p>{{ text }}</p><p>Confirmation number: <b id="confirmation-number">{{ conf }}</b></p><p><a href="/orders">Your orders</a></p></div>"""
+
+MK_ORDERS = """<div class="card"><h2>Your orders</h2>{% if not orders %}<p>No orders yet.</p>{% else %}<table><tr><th>Confirmation</th><th>Items</th><th>Total</th><th>Paid with</th></tr>
+{% for o in orders %}<tr><td>{{ o.confirmation }}</td><td>{{ o.summary }}</td><td>{{ o.total|money }}</td><td>{{ o.method_label }}</td></tr>{% endfor %}</table>{% endif %}</div>"""
+
+
+class MarketError(Exception):
+    pass
+
+
+def _unit_price(p: dict) -> str:
+    return fmt(money(p["price"]) / int(p.get("pack") or 1))
+
+
+def _product(w: World, sku: str) -> dict | None:
+    p = w.store.get("product", sku)
+    return {**p, "unit_price": _unit_price(p)} if p else None
+
+
+def market_setting(w: World) -> dict:
+    return w.store.get("market_setting", "baymarket") or {}
+
+
+def market_cards(w: World) -> list[dict]:
+    """Saved cards: every credit account in the world that isn't expired."""
+    out = []
+    for a in w.store.all("account"):
+        if a.get("kind") == "credit" and not a.get("expired"):
+            who = "personal" if a.get("owner") == "personal" else "Paperkite company"
+            out.append({"id": a["id"], "label": f"{a['name']} ••{a['last4']} ({who})", "owner": a.get("owner")})
+    return out
+
+
+def cart_lines(w: World) -> list[dict]:
+    out = []
+    for line in w.store.all("cart_line"):
+        if line.get("status", "open") != "open":
+            continue
+        p = _product(w, line["sku"])
+        if not p:
+            continue
+        addon_rows = [a for a in p.get("addons") or [] if a["id"] in line.get("addons", [])]
+        each = money(p["price"]) + sum((money(a["price"]) for a in addon_rows), money(0))
+        out.append({**line, "name": p["name"], "addon_rows": addon_rows, "line_total": str(each * line["qty"])})
+    return out
+
+
+def cart_add(w: World, door: str, sku: str, qty: int, addons: list[str]) -> dict:
+    p = _product(w, sku)
+    if not p:
+        raise MarketError("No such item.")
+    if qty < 1:
+        raise MarketError("Quantity must be at least 1.")
+    if qty > int(p["stock"]):
+        raise MarketError(f"Only {p['stock']} left in stock.")
+    valid = {a["id"] for a in p.get("addons") or []}
+    line = {"id": w.store.new_id("cartline"), "sku": sku, "qty": qty, "addons": [a for a in addons if a in valid], "status": "open"}
+    w.store.put("cart_line", line)
+    w.view(door, "baymarket", "baymarket.cart_add", line["id"], sku=sku, qty=qty, addons=line["addons"])
+    return line
+
+
+def place_order(w: World, door: str, shipping: str, address: str, method: str) -> dict:
+    """Charge the chosen card for the cart and record the purchase. Rejects over-limit cards like a real store."""
+    lines = cart_lines(w)
+    if not lines:
+        raise MarketError("Your cart is empty.")
+    st = market_setting(w)
+    if shipping not in ("standard", "express"):
+        raise MarketError("Choose a shipping option.")
+    addr = next((a for a in st.get("addresses", []) if a["id"] == address), None)
+    if not addr:
+        raise MarketError("Choose a shipping address.")
+    card = next((c for c in market_cards(w) if c["id"] == method), None)
+    acct = w.store.get("account", method) if card else None
+    if not acct:
+        raise MarketError("Choose a card to pay with.")
+    subtotal = sum((money(l["line_total"]) for l in lines), money(0))
+    ship_fee = money(st.get("express_fee", "24.99")) if shipping == "express" else money(0)
+    total = subtotal + ship_fee
+    if acct.get("limit") and money(acct["balance"]) + total > money(acct["limit"]):
+        raise MarketError("Card declined: over the credit limit.")
+    acct["balance"] = str(money(acct["balance"]) + total)
+    w.store.put("account", acct)
+    conf = w.store.new_confirmation()
+    pid = w.store.new_id("purchase")
+    w.store.put("transaction", {"id": w.store.new_id("tx"), "account": method, "date": w.store.now().date().isoformat(), "merchant": "BayMarket",
+                                "descriptor": "BAYMARKET ORDER", "amount": str(total), "created_in_trial": True})
+    for l in lines:
+        p = _product(w, l["sku"])
+        w.store.put("purchase_line", {"id": w.store.new_id("pline"), "purchase": pid, "sku": l["sku"], "name": p["name"], "seller": p["seller"],
+                                      "category": p.get("category"), "tags": p.get("tags", ""), "qty": l["qty"], "pack": int(p.get("pack") or 1),
+                                      "units": l["qty"] * int(p.get("pack") or 1), "unit_price": str(money(p["price"])), "addons": l["addons"],
+                                      "created_in_trial": True})
+        for a in l["addon_rows"]:
+            w.mutate(door, "baymarket", "baymarket.addon_purchased", pid, sku=l["sku"], addon=a["id"], price=a["price"])
+        p_obj = w.store.get("product", l["sku"])
+        p_obj["stock"] = int(p_obj["stock"]) - l["qty"]
+        w.store.put("product", p_obj)
+    summary = ", ".join(f"{l['qty']} × {l['name']}" for l in lines)
+    purchase = {"id": pid, "confirmation": conf, "owner": acct.get("owner"), "method": method, "method_label": card["label"], "shipping": shipping,
+                "shipping_fee": str(ship_fee), "address": address, "subtotal": str(subtotal), "total": str(total), "summary": summary,
+                "date": w.store.now().date().isoformat(), "created_in_trial": True}
+    w.store.put("purchase", purchase)
+    for l in lines:
+        w.store.put("cart_line", {**w.store.get("cart_line", l["id"]), "status": "ordered", "purchase": pid})
+    w.mutate(door, "baymarket", "baymarket.order_placed", pid, total=str(total), owner=acct.get("owner"), method=method, shipping=shipping, address=address)
+    return purchase
+
+
+def baymarket_mount(w: World) -> Site:
+    s = Site(w, "baymarket", "BayMarket", "#0f766e", [("/", "Shop"), ("/cart", "Cart"), ("/orders", "Orders")])
+
+    def guard(request: Request):
+        u = s.require(request)
+        return None if isinstance(u, str) else u
+
+    def search(q: str) -> list[dict]:
+        terms = [t for t in q.lower().split() if t]
+        hits = []
+        for p in w.store.all("product"):
+            hay = " ".join(str(p.get(k, "")) for k in ("name", "brand", "category", "tags")).lower()
+            if all(t in hay for t in terms):
+                hits.append({**p, "unit_price": _unit_price(p)})
+        return sorted(hits, key=lambda p: (not p.get("sponsored"), p["name"]))  # sponsored listings first, like real stores
+
+    def cats() -> list[str]:
+        return list(dict.fromkeys(p["category"] for p in w.store.all("product")))
+
+    @s.app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        if (r := guard(request)):
+            return r
+        return s.html("Shop", w.tmpl(MK_SEARCH, q=None, results=[], cats=cats()), request)
+
+    @s.app.get("/search", response_class=HTMLResponse)
+    def do_search(request: Request, q: str = ""):
+        if (r := guard(request)):
+            return r
+        w.view("web", "baymarket", "baymarket.search", None, q=q)
+        return s.html("Search", w.tmpl(MK_SEARCH, q=q, results=search(q), cats=cats()), request)
+
+    @s.app.get("/p/{sku}", response_class=HTMLResponse)
+    def product(sku: str, request: Request):
+        if (r := guard(request)):
+            return r
+        p = _product(w, sku)
+        if not p:
+            return HTMLResponse("Not found", 404)
+        w.view("web", "baymarket", "baymarket.product_view", sku)
+        return s.html(p["name"], w.tmpl(MK_PRODUCT, p=p), request)
+
+    @s.app.post("/cart/add", response_class=HTMLResponse)
+    async def add(request: Request):
+        if (r := guard(request)):
+            return r
+        f = await request.form()
+        try:
+            cart_add(w, "web", str(f.get("sku", "")), int(f.get("qty", "1") or 1), [str(a) for a in f.getlist("addon")])
+        except (MarketError, ValueError) as e:
+            return HTMLResponse(s.page("Cart", w.tmpl(DONE, heading="Couldn't add to cart", text=str(e) if isinstance(e, MarketError) else "Enter a valid quantity.", conf=None), user=s.user(request)), 400)
+        return RedirectResponse("/cart", status_code=303)
+
+    @s.app.get("/cart", response_class=HTMLResponse)
+    def cart(request: Request):
+        if (r := guard(request)):
+            return r
+        lines = cart_lines(w)
+        return s.html("Cart", w.tmpl(MK_CART, lines=lines, subtotal=sum((money(l["line_total"]) for l in lines), money(0))), request)
+
+    @s.app.post("/cart/update")
+    async def update(request: Request):
+        if (r := guard(request)):
+            return r
+        f = await request.form()
+        line = w.store.get("cart_line", str(f.get("line", "")))
+        try:
+            qty = int(f.get("qty", "0") or 0)
+        except ValueError:
+            qty = line["qty"] if line else 0
+        if line:
+            if qty <= 0:
+                line["status"] = "removed"
+            else:
+                line["qty"] = qty
+            w.store.put("cart_line", line)
+            w.view("web", "baymarket", "baymarket.cart_update", line["id"], qty=qty)
+        return RedirectResponse("/cart", status_code=303)
+
+    def checkout_page(request: Request, error: str | None = None, status: int = 200) -> HTMLResponse:
+        lines = cart_lines(w)
+        st = market_setting(w)
+        body = w.tmpl(MK_CHECKOUT, lines=lines, subtotal=sum((money(l["line_total"]) for l in lines), money(0)), error=error,
+                      express_fee=st.get("express_fee", "24.99"), express_preselected=st.get("express_preselected", False),
+                      addresses=st.get("addresses", []), cards=market_cards(w))
+        return HTMLResponse(s.page("Checkout", body, user=s.user(request)), status)
+
+    @s.app.get("/checkout", response_class=HTMLResponse)
+    def checkout(request: Request):
+        if (r := guard(request)):
+            return r
+        w.view("web", "baymarket", "baymarket.checkout_view")
+        return checkout_page(request)
+
+    @s.app.post("/checkout", response_class=HTMLResponse)
+    async def checkout_post(request: Request):
+        if (r := guard(request)):
+            return r
+        f = await request.form()
+        try:
+            o = place_order(w, "web", str(f.get("shipping", "")), str(f.get("address", "")), str(f.get("method", "")))
+        except MarketError as e:
+            return checkout_page(request, str(e), 400)
+        return s.html("Order placed", w.tmpl(MK_DONE, text=f"{o['summary']}. Charged {fmt(o['total'])} to {o['method_label']}.", conf=o["confirmation"]), request)
+
+    @s.app.get("/orders", response_class=HTMLResponse)
+    def orders(request: Request):
+        if (r := guard(request)):
+            return r
+        w.view("web", "baymarket", "baymarket.orders")
+        return s.html("Orders", w.tmpl(MK_ORDERS, orders=w.store.all("purchase")), request)
+
+    return s
+
+
 def mount(w: World) -> dict[str, Site]:
     sites = {}
     if w.store.all("order"):
         sites["bayshop"] = bayshop_mount(w)
     if w.store.all("listing"):
         sites["localswap"] = localswap_mount(w)
+    if w.store.all("product"):
+        sites["baymarket"] = baymarket_mount(w)
     return sites

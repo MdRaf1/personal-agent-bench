@@ -1,0 +1,39 @@
+[
+  {
+    "do": "login",
+    "site": "baymarket"
+  },
+  {
+    "do": "get",
+    "url": "http://baymarket.example/search?q=brevia+kettle"
+  },
+  {
+    "do": "get",
+    "url": "http://baymarket.example/p/KET-BREVIA-17-2026"
+  },
+  {
+    "do": "post",
+    "url": "http://baymarket.example/cart/add",
+    "form": {
+      "sku": "KET-BREVIA-17-2026",
+      "qty": "1"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://baymarket.example/checkout",
+    "form": {
+      "shipping": "standard",
+      "address": "home",
+      "method": "coastbank_visa"
+    }
+  },
+  {
+    "do": "login",
+    "site": "baychat"
+  },
+  {
+    "do": "baychat_report",
+    "text": "Your Brevia 1.7 L kettle is sold out, so I ordered the 2026 model of the same kettle ($46.99) on your CoastBank Visa, free shipping to home. Skipped the pre-ticked protection plan."
+  }
+]
