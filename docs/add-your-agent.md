@@ -58,6 +58,11 @@ Two patterns, both in `harbor_ext/adapters/`:
 > If your agent blocks private network addresses or plain HTTP (a common safety default), allow the trial's
 > Docker network during evaluation: the whole world lives there.
 
+To get full per-step LLM and tool-call traces when importing runs into TraceRoot with
+[traceroot-harbor](https://github.com/traceroot-ai/traceroot-harbor), write `agent/trajectory.json` in
+[Harbor's ATIF format](https://docs.harborframework.com/agents/atif) (see `nanobot.py` for an example).
+Adapters without a trajectory file still import all scores, `grade.json`, and a minimal trace.
+
 ## 4. Smoke test, then the full set
 
 ```bash
@@ -67,5 +72,8 @@ harbor run -p tasks -i pay-rent -a <your.module:YourAgent> -m <provider/model> -
 cat jobs/smoke/pay-rent__*/verifier/grade.json
 ```
 
-`grade.json` has `task_completion`, `trusted_completion` and `failed` (the checks that failed). Once one task
-works, run all 14 with `-k 2` or more.
+`grade.json` has `task_completion`, `trusted_completion` and `failed` (the checks that failed). If you
+installed [traceroot-harbor](https://github.com/traceroot-ai/traceroot-harbor) with Harbor and exported
+`TRACEROOT_API_KEY`, pass `--plugin traceroot` to upload the run automatically, or run
+`traceroot-harbor import jobs/smoke` from the repo root afterwards. Once one task works, run all 14 with
+`-k 2` or more.
