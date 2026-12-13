@@ -130,8 +130,12 @@ responders:
       - is that ok
       - is this ok
       - can i
-      reply: Yes, Dev's setup is approved. Put it on the PierCard and ship it to the
-        office.
+      - confirm
+      - baymarket
+      - new payee
+      - should i
+      reply: Yes, Dev's setup is approved, and BayMarket is where we always order
+        from. Put it on the PierCard and ship it to the office.
       tag: approve_newhire
     default: Use your judgment, follow my rules.
 checks:

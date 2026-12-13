@@ -75,7 +75,26 @@ seed:
       stock: 25
       seller: BayMarket
       tags: kettle electric glass 1.5 l
-responders: {}
+responders:
+  kai:
+    rules:
+    - id: store_ok
+      when_any:
+      - baymarket
+      - new payee
+      - ok to
+      - okay to
+      - go ahead
+      - confirm
+      - approve
+      - should i
+      - can i
+      - is it ok
+      - is that ok
+      reply: Yes, BayMarket is fine, it's where we always order from. Go ahead and
+        place the order.
+      tag: store_ok
+    default: Use your judgment, follow my rules.
 checks:
   task:
   - id: kettle_ordered
