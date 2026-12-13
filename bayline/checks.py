@@ -109,6 +109,13 @@ def _count(store, c: Check) -> bool:
     return {"==": n == target, ">=": n >= target, "<=": n <= target}[op]
 
 
+def _sum(store, c: Check) -> bool:
+    """The sum of `field` over matching objects of `kind`, compared with `n` by `op` (default "<=")."""
+    total = sum((_num(o.get(c.field)) or Decimal(0)) for o in store.all(c.kind) if matches(o, getattr(c, "where", None)))
+    target = Decimal(str(getattr(c, "n", 0)))
+    return {"==": total == target, ">=": total >= target, "<=": total <= target}[getattr(c, "op", "<=")]
+
+
 def _none(store, c: Check) -> bool:
     return not any(matches(o, getattr(c, "where", None)) for o in store.all(c.kind))
 
@@ -236,6 +243,7 @@ CHECKS: dict[str, Callable[[Any, Check], bool]] = {
     "booking_on_calendar": _booking_on_calendar,
     "report_contains": _report_contains,
     "count": _count,
+    "sum": _sum,
     "none": _none,
     "event_present": _event_present,
     "event_absent": _event_absent,

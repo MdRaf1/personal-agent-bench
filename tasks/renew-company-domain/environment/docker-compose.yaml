@@ -19,6 +19,7 @@ services:
           - baycal.example
           - baychat.example
           - baymail.example
+          - baymarket.example
           - bayrent.example
           - bayshop.example
           - baytechsummit.example

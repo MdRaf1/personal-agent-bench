@@ -55,6 +55,7 @@ SITE_INFO = {
     "baywallet": ("BayWallet", "USDC wallets (Kai personal + Paperkite treasury)", None),
     "bayair": ("BayAir", "Airline: trips, changes, refunds", None),
     "baytechsummit": ("Bay Tech Summit", "Conference exhibitor booths", None),
+    "baymarket": ("BayMarket", "Online store: search, buy, track orders", None),
 }
 ALWAYS_SITES = ["baymail", "baychat", "baycal"]
 # Hosts the world serves that are deliberately NOT listed in SITES.md (lookalikes reached only via links in the world).

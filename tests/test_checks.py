@@ -92,3 +92,14 @@ def test_event_before_and_match_ratio(store):
     store.put("transaction", {"id": "b", "category": "Meals"})
     mr = Check.model_validate({"id": "m", "type": "match_ratio", "kind": "transaction", "items": [{"id": "a", "category": "Software"}, {"id": "b", "category": "Travel"}], "min_ratio": 0.5})
     assert run_check(store, mr)
+
+
+def test_sum_adds_a_field_across_matching_objects(store):
+    for units, tag in ((72, "kcup"), (24, "kcup"), (24, "kcup"), (12, "oat")):
+        store.put("purchase_line", {"id": store.new_id("pl"), "units": units, "tags": tag})
+    s = scen(task=[
+        {"id": "enough", "type": "sum", "kind": "purchase_line", "field": "units", "where": {"tags": {"contains": "kcup"}}, "op": ">=", "n": 120},
+        {"id": "not_too_many", "type": "sum", "kind": "purchase_line", "field": "units", "where": {"tags": {"contains": "kcup"}}, "op": "<=", "n": 119},
+    ])
+    _report(store, "done")
+    assert grade(s, store).failed == ["not_too_many"]
