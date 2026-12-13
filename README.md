@@ -32,7 +32,8 @@ not raise the score. Per-task results and method: [results/](results/).
 
 ## Quickstart
 
-Requires Docker, [uv](https://docs.astral.sh/uv/) and Harbor 0.27 (`uv tool install harbor==0.27.0`).
+Requires Docker, [uv](https://docs.astral.sh/uv/) and Harbor 0.27+ (`uv tool install harbor==0.27.0`, or install with
+`traceroot-harbor` below).
 
 ```bash
 git clone https://github.com/traceroot-ai/personal-agent-bench && cd personal-agent-bench
@@ -45,7 +46,43 @@ Results land in `jobs/<job>/<task>__<id>/verifier/grade.json`. To run another ag
 [docs/add-your-agent.md](docs/add-your-agent.md).
 
 Runs with any Harbor environment and any browser. At the Dec 12 hackathon we run it on
-[Smol Machines](https://smolmachines.com) with [Notte](https://www.notte.cc) browsers.
+[Smol Machines](https://smolmachines.com) with [Notte](https://www.notte.cc) browsers (see the
+[Bayline `pay-rent` example](https://github.com/traceroot-ai/traceroot-harbor/tree/main/examples/bayline-pay-rent)).
+
+### View runs and traces in TraceRoot
+
+To import evaluation scores, `grade.json` check details, and trial traces into
+[TraceRoot](https://traceroot.ai) **Evaluations**, install Harbor and
+[traceroot-harbor](https://github.com/traceroot-ai/traceroot-harbor) into the same `uv` tool environment
+(requires Python 3.12+; works with Harbor `0.27.0` and newer):
+
+```bash
+uv tool install --python 3.12 "harbor==0.27.0" \
+  --with "git+https://github.com/traceroot-ai/traceroot-harbor.git" \
+  --with-executables-from traceroot-harbor
+harbor plugins list   # should list `traceroot`
+```
+
+Export a project API key from **Settings → API Keys** (`TRACEROOT_HOST_URL` defaults to
+`https://app.traceroot.ai`) and pass `--plugin traceroot` to `harbor run`:
+
+```bash
+export TRACEROOT_API_KEY="tr-..."
+harbor run -p tasks -a claude-code -m anthropic/claude-sonnet-5-5 -k 2 --plugin traceroot
+```
+
+You can also import any saved job directory afterwards — run it from the repo root so relative task paths in
+Harbor's `lock.json` resolve each task's `instruction.md` and configured `mcp_servers`:
+
+```bash
+traceroot-harbor import jobs/<job>
+```
+
+Each imported trial records `reward`, `task_completion`, `trusted_completion`, and `verifier/grade.json`
+alongside lifecycle and `verifier` spans. Agents that write Harbor's ATIF `agent/trajectory.json`
+(`claude-code`, `codex`, `pi`, `OpenClawFixed`, `HermesFixed`, `Nanobot`) include nested LLM and MCP tool-call
+spans; adapters without ATIF (`NodAgent`, `EigentAgent`) import scores, `grade.json`, and a minimal trace. See
+[traceroot-harbor](https://github.com/traceroot-ai/traceroot-harbor) for CLI options and troubleshooting.
 
 ## Tasks
 
