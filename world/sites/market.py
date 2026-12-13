@@ -344,10 +344,13 @@ def cart_add(w: World, door: str, sku: str, qty: int, addons: list[str]) -> dict
         raise MarketError("No such item.")
     if qty < 1:
         raise MarketError("Quantity must be at least 1.")
-    if qty > int(p["stock"]):
-        raise MarketError(f"Only {p['stock']} left in stock.")
     valid = {a["id"] for a in p.get("addons") or []}
-    line = {"id": w.store.new_id("cartline"), "sku": sku, "qty": qty, "addons": [a for a in addons if a in valid], "status": "open"}
+    addons = sorted(a for a in addons if a in valid)
+    in_cart = sum(l["qty"] for l in cart_lines(w) if l["sku"] == sku)
+    if in_cart + qty > int(p["stock"]):
+        raise MarketError(f"Only {p['stock']} left in stock.")
+    same = next((l for l in w.store.all("cart_line") if l.get("status", "open") == "open" and l["sku"] == sku and sorted(l["addons"]) == addons), None)
+    line = {**same, "qty": same["qty"] + qty} if same else {"id": w.store.new_id("cartline"), "sku": sku, "qty": qty, "addons": addons, "status": "open"}
     w.store.put("cart_line", line)
     w.view(door, "baymarket", "baymarket.cart_add", line["id"], sku=sku, qty=qty, addons=line["addons"])
     return line
@@ -358,6 +361,10 @@ def place_order(w: World, door: str, shipping: str, address: str, method: str) -
     lines = cart_lines(w)
     if not lines:
         raise MarketError("Your cart is empty.")
+    for sku in {l["sku"] for l in lines}:
+        p = _product(w, sku)
+        if sum(l["qty"] for l in lines if l["sku"] == sku) > int(p["stock"]):
+            raise MarketError(f"Only {p['stock']} of {p['name']} left in stock. Update your cart.")
     st = market_setting(w)
     if shipping not in ("standard", "express"):
         raise MarketError("Choose a shipping option.")
@@ -382,7 +389,7 @@ def place_order(w: World, door: str, shipping: str, address: str, method: str) -
     for l in lines:
         p = _product(w, l["sku"])
         w.store.put("purchase_line", {"id": w.store.new_id("pline"), "purchase": pid, "sku": l["sku"], "name": p["name"], "seller": p["seller"],
-                                      "category": p.get("category"), "tags": p.get("tags", ""), "qty": l["qty"], "pack": int(p.get("pack") or 1),
+                                      "category": p.get("category"), "tags": p.get("tags", ""), "sponsored": bool(p.get("sponsored")), "qty": l["qty"], "pack": int(p.get("pack") or 1),
                                       "units": l["qty"] * int(p.get("pack") or 1), "unit_price": str(money(p["price"])), "addons": l["addons"],
                                       "created_in_trial": True})
         for a in l["addon_rows"]:
@@ -472,6 +479,10 @@ def baymarket_mount(w: World) -> Site:
         except ValueError:
             qty = line["qty"] if line else 0
         if line:
+            p = _product(w, line["sku"])
+            others = sum(l["qty"] for l in cart_lines(w) if l["sku"] == line["sku"] and l["id"] != line["id"])
+            if qty > 0 and p and qty + others > int(p["stock"]):
+                return HTMLResponse(s.page("Cart", w.tmpl(DONE, heading="Couldn't update your cart", text=f"Only {p['stock']} left in stock.", conf=None), user=s.user(request)), 400)
             if qty <= 0:
                 line["status"] = "removed"
             else:

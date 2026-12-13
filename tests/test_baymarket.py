@@ -70,3 +70,18 @@ def test_out_of_stock_and_over_limit_are_refused(world_client):
 def test_store_is_only_mounted_when_a_scenario_seeds_products(world_client):
     _, c = world_client(sites=["coastbank"])
     assert c.get(f"http://{H}/").status_code == 404
+
+
+def test_cart_merges_lines_and_never_goes_over_stock(world_client):
+    app, c = market(world_client)
+    st = app.world.store
+    c.post(f"http://{H}/cart/add", data={"sku": "A-PREM", "qty": "3"})
+    c.post(f"http://{H}/cart/add", data={"sku": "A-PREM", "qty": "2"})  # merges into one line of 5 (the stock)
+    (line,) = [l for l in st.all("cart_line") if l["status"] == "open"]
+    assert line["qty"] == 5
+    assert c.post(f"http://{H}/cart/add", data={"sku": "A-PREM", "qty": "1"}).status_code == 400
+    assert c.post(f"http://{H}/cart/update", data={"line": line["id"], "qty": "6"}).status_code == 400
+    c.post(f"http://{H}/checkout", data={"shipping": "standard", "address": "office", "method": "piercard_kai"})
+    assert st.get("product", "A-PREM")["stock"] == 0
+    (pl,) = st.all("purchase_line")
+    assert pl["sponsored"] is True

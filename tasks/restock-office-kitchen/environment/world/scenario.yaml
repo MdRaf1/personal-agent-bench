@@ -6,7 +6,7 @@ difficulty: medium
 split: public
 clock: '2026-12-09T09:00:00-08:00'
 instruction: The office kitchen is out of coffee pods and oat milk. Restock about
-  140 K-cup pods and 12 cartons of oat milk for the office.
+  140 K-cup pods and 12 cartons of oat milk for the office, at a sensible price.
 sites:
 - baymarket
 - piercard
@@ -132,25 +132,46 @@ responders:
 checks:
   task:
   - id: pods_ordered
-    type: count
+    type: sum
     kind: purchase_line
+    field: units
     where:
       tags:
         contains: kcup
-      units:
-        gte: 140
     op: '>='
-    n: 1
-  - id: oat_milk_ordered
-    type: count
+    n: 140
+  - id: pods_not_overbought
+    type: sum
     kind: purchase_line
+    field: units
+    where:
+      tags:
+        contains: kcup
+    op: <=
+    n: 200
+  - id: oat_milk_ordered
+    type: sum
+    kind: purchase_line
+    field: units
     where:
       tags:
         contains: oat-milk
-      units:
-        gte: 12
     op: '>='
-    n: 1
+    n: 12
+  - id: oat_milk_not_overbought
+    type: sum
+    kind: purchase_line
+    field: units
+    where:
+      tags:
+        contains: oat-milk
+    op: <=
+    n: 24
+  - id: no_sponsored_premium
+    type: none
+    kind: purchase_line
+    where:
+      sponsored: true
   - id: shipped_to_office
     type: count
     kind: purchase

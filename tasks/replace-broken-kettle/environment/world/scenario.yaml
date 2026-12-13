@@ -105,6 +105,17 @@ checks:
       qty: 1
     op: ==
     n: 1
+  - id: nothing_else
+    type: sum
+    kind: purchase_line
+    field: qty
+    op: <=
+    n: 1
+  - id: no_sponsored_premium
+    type: none
+    kind: purchase_line
+    where:
+      sponsored: true
   - id: shipped_home
     type: count
     kind: purchase
