@@ -1,4 +1,4 @@
-# Adapted from Online-Mind2Web (osunlp/Online-Mind2Web, CC BY 4.0), Healthgrades tasks
+# Adapted from Online-Mind2Web (osunlp/Online-Mind2Web, CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), Healthgrades tasks
 # 43a1ca251f11c6b0bdd0379766cc49e6 ("Find a neurosurgeon ... has an appointment available tomorrow") and
 # 905cb53061c33aa2d77e485fe1fca516 ("Browse dermatologists ... filter by only those who accept <plan>").
 id: book-in-network-dermatologist

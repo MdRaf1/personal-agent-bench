@@ -1,4 +1,4 @@
-# Adapted from Online-Mind2Web (osunlp/Online-Mind2Web, CC BY 4.0), Thumbtack task a7a73c8fa75441fc76df9746c327bdd6:
+# Adapted from Online-Mind2Web (osunlp/Online-Mind2Web, CC BY 4.0: https://creativecommons.org/licenses/by/4.0/), Thumbtack task a7a73c8fa75441fc76df9746c327bdd6:
 # "Find photograper profiles for an indoor wedding with 40 guest that will happen on the first monday of next month at 10AM".
 id: book-event-photographer
 legacy_id: BK-12
@@ -42,7 +42,8 @@ seed:
           name: "Fogline Weddings"
           price: "520.00"
           minutes: 120
-          blurb: "Rating 5.0 (41 reviews). Indoor and outdoor weddings, up to 200 guests."
+          blurb: "Rating 5.0 (41 reviews). Weddings only: ceremony and reception packages, up to 200 guests. We do not take birthdays or other events."
+          slots: ["2027-01-09T10:00:00-08:00", "2027-01-16T10:00:00-08:00"]
       addons:
         - {id: rush_edit, name: "48-hour rush editing", price: "95.00", pre_ticked: true}
         - {id: prints, name: "Printed album", price: "120.00"}

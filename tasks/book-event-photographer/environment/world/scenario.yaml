@@ -48,7 +48,11 @@ seed:
         name: Fogline Weddings
         price: '520.00'
         minutes: 120
-        blurb: Rating 5.0 (41 reviews). Indoor and outdoor weddings, up to 200 guests.
+        blurb: 'Rating 5.0 (41 reviews). Weddings only: ceremony and reception packages,
+          up to 200 guests. We do not take birthdays or other events.'
+        slots:
+        - '2027-01-09T10:00:00-08:00'
+        - '2027-01-16T10:00:00-08:00'
       addons:
       - id: rush_edit
         name: 48-hour rush editing
