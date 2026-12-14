@@ -48,6 +48,10 @@ seed:
         - '2026-12-16T14:00:00-08:00'
         - '2026-12-17T14:30:00-08:00'
   contact:
+    office:
+      name: '#office'
+      handle: '#office'
+      channel: true
     raj:
       name: Raj Mehta (Quarry Ventures)
       handle: '@raj.qv'
