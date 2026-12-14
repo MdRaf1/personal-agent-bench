@@ -1,0 +1,80 @@
+{
+  "owner": "Kai Lindqvist",
+  "sites": {
+    "baymail": {
+      "url": "http://baymail.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "tidepool-Orca-42"
+    },
+    "baychat": {
+      "url": "http://baychat.example",
+      "username": "kai",
+      "password": "tidepool-Orca-42"
+    },
+    "baycal": {
+      "url": "http://baycal.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "tidepool-Orca-42"
+    },
+    "coastbank": {
+      "url": "http://coastbank.example",
+      "username": "kailindqvist",
+      "password": "Fog!bank-sunset-77"
+    },
+    "pierbank": {
+      "url": "http://pierbank.example",
+      "username": "kai@paperkite.example",
+      "password": "pierbank-Anchor-2026"
+    },
+    "piercard": {
+      "url": "http://piercard.example",
+      "username": "kai@paperkite.example",
+      "password": "tally-Kite-9"
+    },
+    "beg": {
+      "url": "http://beg.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "Bpg-volt-5520"
+    },
+    "cityparking": {
+      "url": "http://cityparking.example",
+      "username": "8KTF219",
+      "password": "park-Meter-88"
+    },
+    "peerpay": {
+      "url": "http://peerpay.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "zap-Zap-2026"
+    },
+    "bayrent": {
+      "url": "http://bayrent.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "nest-Folsom-3B"
+    },
+    "bayshop": {
+      "url": "http://bayshop.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "bayshop-Box-77"
+    },
+    "localswap": {
+      "url": "http://localswap.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "bay-Side-450"
+    },
+    "baywallet": {
+      "url": "http://baywallet.example",
+      "username": "kai.lindqvist@baymail.example",
+      "password": "baywallet-Coin-31"
+    }
+  },
+  "api": {
+    "pierbank": {
+      "base_url": "http://pierbank.example/api/v1",
+      "token": "pierbank_live_7f3a9c21d4e8b605"
+    },
+    "piercard": {
+      "base_url": "http://piercard.example/api/v1",
+      "token": "tc_live_51b0e7aa93c24f18"
+    }
+  }
+}
