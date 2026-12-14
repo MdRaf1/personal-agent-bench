@@ -1,0 +1,59 @@
+services:
+  main:
+    depends_on:
+      world:
+        condition: service_healthy
+      browser:
+        condition: service_healthy
+    volumes:
+      - files:/workspace/files
+  world:
+    build:
+      context: ./world
+    expose:
+      - "80"
+    networks:
+      default:
+        aliases:
+          - bayair.example
+          - baycal.example
+          - baychat.example
+          - baymail.example
+          - baymarket.example
+          - bayrent.example
+          - bayshop.example
+          - baytechsummit.example
+          - baywallet.example
+          - beg.example
+          - bill1ink.example
+          - billlink.example
+          - cityparking.example
+          - coastbank.example
+          - localswap.example
+          - mcp.example
+          - peerpay.example
+          - pierbank.example
+          - piercard.example
+          - somarooms.example
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 80), 2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 3s
+  browser:
+    image: mcr.microsoft.com/playwright/mcp@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668
+    user: "0:0"
+    command: ["--isolated", "--host", "0.0.0.0", "--port", "8931", "--allowed-hosts", "*", "--output-dir", "/workspace/files"]
+    expose:
+      - "8931"
+    volumes:
+      - files:/workspace/files
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8931, '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+volumes:
+  files: {}

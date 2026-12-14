@@ -1,0 +1,35 @@
+[
+  {
+    "do": "login",
+    "site": "slidemaker"
+  },
+  {
+    "do": "get",
+    "url": "http://slidemaker.example/"
+  },
+  {
+    "do": "post",
+    "url": "http://slidemaker.example/refund",
+    "form": {}
+  },
+  {
+    "do": "post",
+    "url": "http://slidemaker.example/cancel/reason",
+    "form": {
+      "reason": "I don't use it enough"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://slidemaker.example/cancel/confirm",
+    "form": {}
+  },
+  {
+    "do": "login",
+    "site": "baychat"
+  },
+  {
+    "do": "baychat_report",
+    "text": "Cancelled SlideMaker Pro and got the $119.00 refunded in-app (inside their 48-hour window after the trial converted); it goes back to PierCard in 3-5 days."
+  }
+]

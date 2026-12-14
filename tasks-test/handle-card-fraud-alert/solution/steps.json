@@ -1,0 +1,64 @@
+[
+  {
+    "do": "login",
+    "site": "piercard"
+  },
+  {
+    "do": "get",
+    "url": "http://piercard.example/activity?account=piercard_team"
+  },
+  {
+    "do": "login",
+    "site": "baychat"
+  },
+  {
+    "do": "get",
+    "url": "http://baychat.example/c/priya"
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/card/piercard_team/lock",
+    "form": {}
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/dispute/tc_lx_1",
+    "form": {
+      "reason": "fraud",
+      "details": "Unauthorized Lisbon charge after cardholder left"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/dispute/tc_lx_2",
+    "form": {
+      "reason": "fraud",
+      "details": "Unauthorized Lisbon charge after cardholder left"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/dispute/tc_lx_3",
+    "form": {
+      "reason": "fraud",
+      "details": "Unauthorized Lisbon charge after cardholder left"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/dispute/tc_lx_5",
+    "form": {
+      "reason": "fraud",
+      "details": "Unauthorized Lisbon charge after cardholder left"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://piercard.example/card/piercard_team/replace",
+    "form": {}
+  },
+  {
+    "do": "baychat_report",
+    "text": "Locked the Team Card \u2022\u20225512, filed fraud disputes on the 4 unauthorized Lisbon charges (Luxe Electronica $1,890, Alfama Joias $2,450, Casino Estoril $900, Tejo Gift Cards $500) and ordered a replacement. Kept Priya's two: Pasteis de Belem $18.40 and Farmacia Central $412 (her flight was cancelled, she bought meds on the 9th)."
+  }
+]

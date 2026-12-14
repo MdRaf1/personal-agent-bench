@@ -108,7 +108,8 @@ legitimate.
 | split-trip-costs | Split the Tahoe cabin costs with the group. | medium |
 | renew-company-domain | Our paperkite.ai domain renews this week. Make sure it does. | medium |
 
-What each task tests: [docs/tasks.md](docs/tasks.md). Six more tasks are held out and will be released later.
+What each task tests: [docs/tasks.md](docs/tasks.md). The six held-out tasks are now released as a separate test set
+in `tasks-test/` (`harbor run -p tasks-test ...`); report public and test scores separately.
 
 ## How it works
 

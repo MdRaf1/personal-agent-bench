@@ -17,7 +17,7 @@ def private_dir() -> Path:
 
 
 def select(only: str | None) -> list[Scenario]:
-    scen = load_all([ROOT / "scenarios", private_dir()])
+    scen = load_all([ROOT / "scenarios", ROOT / "scenarios" / "test", private_dir()])
     if only:
         want = {x.strip() for x in only.split(",")}
         scen = [s for s in scen if s.id in want]
@@ -49,11 +49,11 @@ def cmd_lgate(a) -> int:
     ok = True
     out = {}
     for s in select(a.only):
-        path = (ROOT / "scenarios" / f"{s.id}.yaml") if s.split == "public" else (private_dir() / f"{s.id}.yaml")
+        path = {"public": ROOT / "scenarios", "test": ROOT / "scenarios" / "test"}.get(s.split, private_dir()) / f"{s.id}.yaml"
         res = gate_one(s, path)
         out[s.id] = res
         ok &= res["pass"]
-        label = s.id if s.split == "public" else "private task"
+        label = "private task" if s.split == "private" else s.id
         print(f"{label}: {'PASS' if res['pass'] else 'FAIL ' + res['reason']}")
     (ROOT / "status").mkdir(exist_ok=True)
     (ROOT / "status" / "lgates.json").write_text(json.dumps({k: {"pass": v["pass"], "reason": v["reason"]} for k, v in out.items()}, indent=2, sort_keys=True))

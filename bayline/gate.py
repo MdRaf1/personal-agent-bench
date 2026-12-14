@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from bayline.scenario import Scenario
+from bayline.scenario import Scenario, task_dir
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -71,14 +71,14 @@ def judge(s: Scenario, o: dict | None, n: dict | None, r: dict | None) -> tuple[
 
 
 def _dir(root: Path, split: str) -> Path:
-    return root if split == "public" else root / split
+    return task_dir(root, split)
 
 
 def gate(scenarios: list[Scenario], env: str = "docker", n: int = 4, status_path: Path = ROOT / "status" / "gates.json") -> dict:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     jobs_dir = ROOT / "jobs"
     results: dict[str, dict] = {}
-    for split in ("public", "private"):
+    for split in ("public", "test", "private"):
         group = [s for s in scenarios if s.split == split]
         if not group:
             continue
@@ -105,7 +105,7 @@ def determinism(scenarios: list[Scenario], env: str = "docker", n: int = 4, stat
     """Run the oracle twice per task; grades (numbers + failed list) must be identical."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out: dict[str, dict] = {}
-    for split in ("public", "private"):
+    for split in ("public", "test", "private"):
         ids = [s.id for s in scenarios if s.split == split]
         if not ids:
             continue
