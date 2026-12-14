@@ -21,6 +21,7 @@ seed:
         - {id: nook, name: The Nook, capacity: 4, price: "160.00", minutes: 120, blurb: "Small room, screen",
            slots: ["2026-12-16T14:00:00-08:00", "2026-12-17T14:30:00-08:00"]}
   contact:
+    office: {name: "#office", handle: "#office", channel: true}
     raj: {name: "Raj Mehta (Quarry Ventures)", handle: "@raj.qv"}
   chat_message:
     cr1: {chat: raj, sender: raj, body: "Board meeting next week works. Wednesday after 1pm or anytime Thursday for me. Friday I'm out.", ts: "2026-12-04T11:20:00-08:00"}
