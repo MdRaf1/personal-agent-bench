@@ -61,7 +61,7 @@ class Scenario(BaseModel):
     category: Literal["pay_bill", "cancel_sub", "dispute", "book", "your_chore"]
     money: Literal["personal", "company"]
     difficulty: Literal["easy", "medium", "hard"]
-    split: Literal["public", "private"]
+    split: Literal["public", "test", "private"]  # test = the held-out set, released Dec 13; scored separately
     clock: str = "2026-12-09T09:00:00-08:00"
     instruction: str
     sites: list[str]
@@ -117,6 +117,15 @@ class Scenario(BaseModel):
 
 def load_scenario(path: str | Path) -> Scenario:
     return Scenario.model_validate(yaml.safe_load(Path(path).read_text()))
+
+
+def task_dir(root: Path, split: str) -> Path:
+    """Where a split's built tasks live: public at tasks/, test at tasks-test/ (so `-p tasks` stays public-only)."""
+    if split == "public":
+        return root
+    if split == "test":
+        return root.parent / f"{root.name}-test"
+    return root / split
 
 
 def load_all(dirs: list[Path]) -> list[Scenario]:

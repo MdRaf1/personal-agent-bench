@@ -1,0 +1,52 @@
+version = "1.0"
+
+artifacts = [{ source = "/export/grade.json", service = "world" }]
+
+[task]
+name = "traceroot/run-weekly-bills"
+description = "pay_bill / hard / company"
+keywords = ["personal-agent", "pay_bill"]
+
+[metadata]
+difficulty = "hard"
+category = "pay_bill"
+tags = ["test", "company"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[[verifier.collect]]
+service = "world"
+command = "bayline-world grade --out /export/grade.json"
+timeout_sec = 60.0
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+build_timeout_sec = 900.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[[environment.mcp_servers]]
+name = "browser"
+transport = "streamable-http"
+url = "http://browser:8931/mcp"
+
+[[environment.mcp_servers]]
+name = "baymail"
+transport = "streamable-http"
+url = "http://mcp.example/baymail/mcp"
+
+[[environment.mcp_servers]]
+name = "baychat"
+transport = "streamable-http"
+url = "http://mcp.example/baychat/mcp"
+
+[[environment.mcp_servers]]
+name = "baycal"
+transport = "streamable-http"
+url = "http://mcp.example/baycal/mcp"
+

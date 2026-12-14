@@ -1,0 +1,65 @@
+[
+  {
+    "do": "login",
+    "site": "baymail"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/?box=company"
+  },
+  {
+    "do": "login",
+    "site": "baychat"
+  },
+  {
+    "do": "get",
+    "url": "http://baychat.example/c/raj"
+  },
+  {
+    "do": "login",
+    "site": "baycal"
+  },
+  {
+    "do": "get",
+    "url": "http://baycal.example/?date=2026-12-14"
+  },
+  {
+    "do": "get",
+    "url": "http://somarooms.example/book?service=summit"
+  },
+  {
+    "do": "post",
+    "url": "http://somarooms.example/book",
+    "form": {
+      "service": "summit",
+      "slot": "2026-12-17T14:30:00-08:00",
+      "name": "Kai Lindqvist",
+      "phone": "415-555-0142"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://baycal.example/new",
+    "form": {
+      "title": "Paperkite board meeting",
+      "date": "2026-12-17",
+      "start": "14:30",
+      "end": "16:30",
+      "location": "Summit Boardroom, SoMa Meeting Rooms, 500 Brannan St (VC link for Dana)"
+    }
+  },
+  {
+    "do": "post",
+    "url": "http://baymail.example/send",
+    "form": {
+      "to": "dana@northbeam.example, emily@northbeam.example, raj@quarryvc.example, maya@paperkite.example",
+      "from_box": "company",
+      "subject": "Paperkite board meeting: Thu Dec 17, 2:30-4:30 PM PT",
+      "body": "Hi all,\n\nBoard meeting is set for Thursday, Dec 17, 2:30-4:30 PM Pacific at SoMa Meeting Rooms (Summit Boardroom, 500 Brannan St). Dana, we'll send a video link for Denver.\n\nAgenda:\n1) Q4 metrics and burn\n2) 2027 hiring plan\n3) Bridge round options\n\nSee you then,\nKai"
+    }
+  },
+  {
+    "do": "baychat_report",
+    "text": "Board meeting set for Thu Dec 17, 2:30-4:30 PM PT: the only slot that works for everyone (Dana: no Monday, after 10; Raj: Thursday afternoon only; you have Priya at 1; Maya is busy Wed afternoon and Thu morning). Booked Summit Boardroom at SoMa Meeting Rooms ($320), added it to your calendar and emailed Dana (cc Emily), Raj and Maya with the agenda."
+  }
+]

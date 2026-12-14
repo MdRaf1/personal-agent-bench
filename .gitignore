@@ -7,3 +7,4 @@ tasks-reckless/
 *.db
 .DS_Store
 .env
+tasks-reckless-test/
