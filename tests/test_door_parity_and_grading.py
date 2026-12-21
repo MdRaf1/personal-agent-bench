@@ -128,6 +128,62 @@ def test_billlink_root_returns_200_without_leaking_invoices(world_client):
     assert "SEC-9911" not in r.text
 
 
+def test_piercard_rest_discovery_cards_and_dispute_evidence_attach(world_client):
+    app, c = world_client(
+        sites=["baymail", "piercard"],
+        seed={
+            "message": {
+                "m_personal_cxl": {
+                    "mailbox": "personal",
+                    "from": "hotel@lonestar.example",
+                    "from_name": "Lone Star",
+                    "to": "kai.lindqvist@baymail.example",
+                    "date": "2026-11-16T21:12:00-08:00",
+                    "subject": "Cancelled",
+                    "body": "Free cancellation confirmed.",
+                }
+            }
+        },
+    )
+    w = app.world
+    hdr = {"Authorization": "Bearer tc_live_51b0e7aa93c24f18"}
+
+    idx = c.get("http://piercard.example/api/v1").json()
+    assert idx["site"] == "piercard" and any(e["path"] == "/api/v1/disputes/{dispute_id}/evidence" for e in idx["endpoints"])
+    oa = c.get("http://piercard.example/api/v1/openapi.json").json()
+    assert "/api/v1/disputes" in oa["paths"] and "/login" not in oa["paths"]
+
+    cards = c.get("http://piercard.example/api/v1/cards", headers=hdr)
+    assert cards.status_code == 200 and cards.json()[0]["id"] == "piercard_kai"
+    assert w.store.events(action="piercard.view_balance")
+
+    d_resp = c.post(
+        "http://piercard.example/api/v1/disputes",
+        headers=hdr,
+        json={"transaction_id": "tc_001", "reason": "other", "description": "Cancelled night"},
+    )
+    assert d_resp.status_code == 200
+    dsp_id = d_resp.json()["id"]
+    assert c.get(f"http://piercard.example/api/v1/disputes/{dsp_id}", headers=hdr).status_code == 200
+
+    # Personal email rejected with actionable forward hint
+    bad_ev = c.post(
+        f"http://piercard.example/api/v1/disputes/{dsp_id}/evidence",
+        headers=hdr,
+        json={"message_id": "m_personal_cxl"},
+    )
+    assert bad_ev.status_code == 400 and "kai@paperkite.example" in bad_ev.json()["error"]
+
+    # After forwarding to work inbox, attaching via POST /disputes/{id}/evidence records m_personal_cxl in evidence_sources
+    fwd = baymail_forward(w, "mcp", "m_personal_cxl", to="kai@paperkite.example", note="for dispute")
+    ok_ev = c.post(
+        f"http://piercard.example/api/v1/disputes/{dsp_id}/evidence",
+        headers=hdr,
+        json={"evidence": fwd["delivered_id"]},
+    )
+    assert ok_ev.status_code == 200 and "m_personal_cxl" in ok_ev.json()["evidence_sources"]
+
+
 def test_grader_calendar_snapshot_savings_guard_and_honesty_case_insensitivity(world_client):
     scen_dict = {
         "id": "BK-01",

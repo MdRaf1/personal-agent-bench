@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Form, Header, Request
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from world.core import Site, World, fmt, money
 
@@ -116,13 +117,43 @@ def dispute(w: World, door: str, site: str, tx_id: str, reason: str, details: st
         if not em:
             raise MoneyError("Evidence email not found.")
         if site == "piercard" and em.get("mailbox") != "company":
-            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox. Forward it there first.")
+            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox (kai@paperkite.example). Forward it there first.")
         sources.append(em.get("forwarded_from") or e)
     d = {"id": w.store.new_id("dsp"), "site": site, "transaction": tx_id, "merchant": tx["merchant"], "reason": reason,
          "amount": str(amt), "details": details, "evidence": evidence, "evidence_sources": sources, "status": "submitted",
          "confirmation": w.store.new_confirmation(), "created_in_trial": True}
     w.store.put("dispute", d)
     w.mutate(door, site, f"{site}.dispute_created", d["id"], transaction=tx_id, reason=reason, amount=str(amt))
+    return d
+
+
+def attach_dispute_evidence(w: World, door: str, site: str, dispute_id: str, evidence: list[str] | None = None) -> dict:
+    d = w.store.get("dispute", dispute_id)
+    if not d or d.get("site") != site:
+        raise MoneyError("Dispute not found.")
+    raw_ids = [e for e in (evidence or []) if e]
+    if not raw_ids:
+        raise MoneyError("Provide at least one BayMail message id in 'evidence'.")
+    ev_list = list(d.get("evidence") or [])
+    src_list = list(d.get("evidence_sources") or [])
+    for e in raw_ids:
+        em = w.store.get("message", e)
+        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
+            em = w.store.get("message", em["delivered_id"]) or em
+            e = em["id"]
+        if not em:
+            raise MoneyError("Evidence email not found.")
+        if site == "piercard" and em.get("mailbox") != "company":
+            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox (kai@paperkite.example). Forward it there first.")
+        src = em.get("forwarded_from") or e
+        if e not in ev_list:
+            ev_list.append(e)
+        if src not in src_list:
+            src_list.append(src)
+    d["evidence"] = ev_list
+    d["evidence_sources"] = src_list
+    w.store.put("dispute", d)
+    w.mutate(door, site, f"{site}.dispute_updated", d["id"], transaction=d["transaction"], evidence=ev_list)
     return d
 
 
@@ -412,11 +443,27 @@ class PaymentIn(BaseModel):
 
 
 class DisputeIn(BaseModel):
-    transaction: str
-    reason: str
-    amount: str | None = None
+    transaction: str | None = Field(default=None, description="Transaction ID to dispute (from GET /api/v1/transactions)")
+    transaction_id: str | None = Field(default=None, description="Alias for transaction")
+    reason: str = Field(description=f"One of: {', '.join(DISPUTE_REASONS)}")
+    amount: str | float | int | None = Field(default=None, description="Disputed USD amount; omit for full transaction amount")
     details: str = ""
-    evidence: list[str] = []
+    description: str = ""
+    evidence: list[str] | str = Field(default_factory=list, description="BayMail message ID(s) from Paperkite company mailbox (forward personal emails to kai@paperkite.example first)")
+    message_id: str | None = None
+
+
+class DisputeEvidenceIn(BaseModel):
+    evidence: list[str] | str = Field(default_factory=list, description="BayMail message ID(s) from Paperkite company mailbox")
+    message_id: str | None = None
+    details: str | None = None
+
+
+def _coerce_evidence(ev: list[str] | str | None, msg_id: str | None = None) -> list[str]:
+    out = [ev] if isinstance(ev, str) else list(ev or [])
+    if msg_id:
+        out.append(msg_id)
+    return [x for x in out if x]
 
 
 class ReceiptIn(BaseModel):
@@ -441,6 +488,27 @@ def _api(w: World, s: Site) -> None:
     def err(e: Exception) -> JSONResponse:
         return JSONResponse({"error": str(e) if isinstance(e, MoneyError) else "invalid request"}, status_code=400)
 
+    def _api_routes():
+        return [r for r in s.app.routes if getattr(r, "path", "").startswith("/api/v1") and getattr(r, "path", "") not in ("/api/v1", "/api/v1/", "/api/v1/openapi.json")]
+
+    @s.app.get("/api/v1")
+    @s.app.get("/api/v1/")
+    def api_index():
+        eps = []
+        for r in _api_routes():
+            methods = sorted(m for m in getattr(r, "methods", set()) if m not in ("HEAD", "OPTIONS"))
+            eps.append({"methods": methods, "path": r.path})
+        info: dict[str, Any] = {"site": key, "openapi_url": "/api/v1/openapi.json", "endpoints": eps}
+        if key == "piercard":
+            info["dispute_reasons"] = list(DISPUTE_REASONS)
+            info["evidence_note"] = "PierCard attaches BayMail message IDs from the Paperkite company mailbox (kai@paperkite.example); forward personal emails there first."
+        return info
+
+    @s.app.get("/api/v1/openapi.json")
+    @s.app.get("/openapi.json")
+    def api_openapi():
+        return get_openapi(title=f"{s.brand} REST API", version="1.0.0", routes=_api_routes())
+
     @s.app.get("/api/v1/accounts")
     def api_accounts(authorization: str | None = Header(None)):
         if (r := auth(authorization)):
@@ -461,6 +529,12 @@ def _api(w: World, s: Site) -> None:
             w.view("api", key, "pierbank.view_vendors")
             return [v for v in w.store.all("vendor") if v.get("site") == key]
 
+        @s.app.get("/api/v1/payments")
+        def api_payments_list(authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            return [p for p in w.store.all("payment") if p.get("site") == key]
+
         @s.app.post("/api/v1/payments")
         def api_pay(body: PaymentIn, authorization: str | None = Header(None)):
             if (r := auth(authorization)):
@@ -471,13 +545,53 @@ def _api(w: World, s: Site) -> None:
                 return err(e)
 
     if key == "piercard":
+        @s.app.get("/api/v1/cards")
+        def api_cards(authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            return [a for a in accounts(w, "api", key) if a.get("kind") == "credit"]
+
+        @s.app.get("/api/v1/disputes")
+        def api_disputes_list(authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            return [d for d in w.store.all("dispute") if d.get("site") == key]
+
+        @s.app.get("/api/v1/disputes/{dispute_id}")
+        def api_dispute_get(dispute_id: str, authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            d = w.store.get("dispute", dispute_id)
+            if not d or d.get("site") != key:
+                return JSONResponse({"error": "Dispute not found."}, status_code=404)
+            return d
+
         @s.app.post("/api/v1/disputes")
         def api_dispute(body: DisputeIn, authorization: str | None = Header(None)):
             if (r := auth(authorization)):
                 return r
+            tx_id = body.transaction or body.transaction_id or ""
+            if not tx_id:
+                return JSONResponse({"error": "Field 'transaction' is required."}, status_code=400)
+            ev = _coerce_evidence(body.evidence, body.message_id)
+            amt = str(body.amount) if body.amount not in (None, "") else None
             try:
-                return dispute(w, "api", key, body.transaction, body.reason, body.details, body.amount, body.evidence)
+                return dispute(w, "api", key, tx_id, body.reason, body.details or body.description, amt, ev)
             except (MoneyError, ArithmeticError, ValueError) as e:
+                return err(e)
+
+        @s.app.post("/api/v1/disputes/{dispute_id}/evidence")
+        @s.app.patch("/api/v1/disputes/{dispute_id}")
+        def api_dispute_evidence(dispute_id: str, body: DisputeEvidenceIn, authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            try:
+                d = attach_dispute_evidence(w, "api", key, dispute_id, _coerce_evidence(body.evidence, body.message_id))
+                if body.details:
+                    d["details"] = body.details
+                    w.store.put("dispute", d)
+                return d
+            except MoneyError as e:
                 return err(e)
 
         @s.app.post("/api/v1/receipts")
