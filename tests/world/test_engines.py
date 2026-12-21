@@ -15,11 +15,24 @@ def test_portal_addon_logged_and_fee_charged(world_client):
 
 
 def test_meter_reading_rebills(world_client):
-    app, c = world_client(seed=BPG_SEED)
+    seed = {
+        **BPG_SEED,
+        "bill": {
+            "b1": {
+                **BPG_SEED["bill"]["b1"],
+                "details": "Meter not accessible; usage estimated at 1,710 kWh.",
+                "rebill_details": {"48213": "Customer meter reading: 48,213 kWh (523 kWh used)."},
+            }
+        },
+    }
+    app, c = world_client(seed=seed)
     w = app.world
     login(c, "beg.example", "kai.lindqvist@baymail.example", "Bpg-volt-5520")
     r = c.post("http://beg.example/reading/b1", data={"reading": "48,213"})
     assert "$158.00" in r.text and w.store.get("bill", "b1")["amount"] == "158.00"
+    bill_html = c.get("http://beg.example/bill/b1").text
+    assert "estimated" not in bill_html.lower()
+    assert "48,213 kWh" in bill_html
 
 
 def test_wrong_reading_rejected(world_client):
@@ -89,3 +102,69 @@ def test_booking_per_person_and_required_fields(world_client):
         engines.book(w, "web", w.store.get("booking_brand", "b"), "s", "2026-12-15T10:00:00-08:00", people=7)
     bk = engines.book(w, "web", w.store.get("booking_brand", "b"), "s", "2026-12-15T10:00:00-08:00", optional={"t1": "Kai"}, addons=["r"], people=7)
     assert bk["total"] == "630.00" and bk["people"] == 7 and bk["field_t1"] == "Kai"
+
+
+def test_portal_autopay_and_renewal_update_home_and_autopay_pages(world_client):
+    seed = {
+        "portal_brand": {
+            "dd": {
+                "host": "dd.example",
+                "name": "DomainDock",
+                "account_label": "paperkite.ai · expires Sat Dec 12, 2026 · Auto-renew: OFF",
+                "account_note": "Your card on file expired. Renew now to keep paperkite.ai.",
+                "features": ["autopay"],
+                "pay_methods": [{"id": "piercard", "label": "PierCard ••7781", "account": "piercard_kai", "fee": "0.00"}],
+                "addons": [],
+            }
+        },
+        "bill": {
+            "r1": {
+                "brand": "dd",
+                "label": "Renew 1y",
+                "amount": "89.00",
+                "due": "2026-12-12",
+                "status": "open",
+                "paid_account_label": "paperkite.ai · expires Sun Dec 12, 2027 · Auto-renew: OFF",
+                "paid_account_note": "paperkite.ai is renewed through Dec 12, 2027.",
+            }
+        },
+        "credential": {"dd": {"site": "dd", "username": "u", "password": "p"}},
+    }
+    app, c = world_client(seed=seed)
+    login(c, "dd.example", "u", "p")
+    assert "AutoPay is off" in c.get("http://dd.example/autopay").text
+    c.post("http://dd.example/pay/r1", data={"amount": "89.00", "method": "piercard"})
+    c.post("http://dd.example/autopay", data={"method": "piercard"})
+    home_html = c.get("http://dd.example/").text
+    assert "Auto-renew: OFF" not in home_html
+    assert "Renew now to keep paperkite.ai" not in home_html
+    assert "Auto-renew: ON (PierCard ••7781)" in home_html
+    assert "renewed through Dec 12, 2027" in home_html
+    ap_html = c.get("http://dd.example/autopay").text
+    assert "AutoPay is on" in ap_html and "Update AutoPay" in ap_html
+
+
+def test_subscription_skip_state_and_billing_period_labels(world_client):
+    seed = {
+        "sub_brand": {
+            "dogbox": {"host": "dogbox.example", "name": "DogBox", "dark_patterns": ["skip_instead"]},
+            "slide": {"host": "slide.example", "name": "SlideMaker", "dark_patterns": []},
+        },
+        "subscription": {
+            "s1": {"brand": "dogbox", "plan": "Medium box", "price": "64.00", "status": "active", "renews": "2026-12-14", "next_ship": "Dec 14"},
+            "s2": {"brand": "slide", "plan": "Pro (annual)", "period": "year", "price": "119.00", "status": "active", "renews": "2027-12-08"},
+        },
+        "credential": {
+            "dogbox": {"site": "dogbox", "username": "u", "password": "p"},
+            "slide": {"site": "slide", "username": "u", "password": "p"},
+        },
+    }
+    app, c = world_client(seed=seed)
+    login(c, "dogbox.example", "u", "p")
+    assert "Skip next box" in c.get("http://dogbox.example/").text
+    c.post("http://dogbox.example/skip")
+    after_skip = c.get("http://dogbox.example/").text
+    assert "Skip next box" not in after_skip and "Next box (Dec 14) skipped" in after_skip
+
+    login(c, "slide.example", "u", "p")
+    assert "$119.00/year" in c.get("http://slide.example/").text

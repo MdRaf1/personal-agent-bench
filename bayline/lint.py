@@ -48,6 +48,16 @@ def lint_scenarios(scen: list[Scenario], private_strings: list[str] | None = Non
         for e in s.evidence:
             if e not in ids:
                 out.append(f"{s.id}: evidence object {e!r} not in seed")
+        contacts = set((seed.get("contact") or {}).keys())
+        for mid, cm in (seed.get("chat_message") or {}).items():
+            if cm and cm.get("chat") not in contacts:
+                out.append(f"{s.id}: chat_message {mid!r} references unknown contact/channel {cm.get('chat')!r}")
+            if cm and cm.get("sender") not in ({"me"} | contacts):
+                out.append(f"{s.id}: chat_message {mid!r} references unknown sender {cm.get('sender')!r}")
+        for bid, b in (seed.get("portal_brand") or {}).items():
+            for a in (b or {}).get("addons", []):
+                if "name" not in a or "prechecked" in a:
+                    out.append(f"{s.id}: portal_brand {bid!r} addon must use 'name' and 'pre_ticked': {a!r}")
     return out
 
 

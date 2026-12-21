@@ -16,7 +16,7 @@ def mk(**kw):
 
 
 def test_all_repo_scenarios_load():
-    assert len(load_all([ROOT / "scenarios"])) >= 5
+    assert len(load_all([ROOT / "scenarios", ROOT / "scenarios" / "test"])) == 26
 
 
 def test_medium_hard_require_trap():
@@ -50,7 +50,7 @@ def test_baseline_fixture_is_valid():
 
 def test_scenario_sites_are_served():
     from bayline.builder import SITE_INFO, merged_seed, site_hosts
-    for s in load_all([ROOT / "scenarios"]):
+    for s in load_all([ROOT / "scenarios", ROOT / "scenarios" / "test"]):
         hosts = site_hosts(merged_seed(s))
         unknown = [k for k in s.sites if k not in hosts]
         assert not unknown, f"{s.id}: sites not served by the world: {unknown}"
@@ -58,7 +58,7 @@ def test_scenario_sites_are_served():
 
 def test_lint_clean_repo():
     from bayline.lint import lint_scenarios
-    assert lint_scenarios(load_all([ROOT / "scenarios"], )) == []
+    assert lint_scenarios(load_all([ROOT / "scenarios", ROOT / "scenarios" / "test"])) == []
 
 
 def test_lint_catches_real_brand_and_host():

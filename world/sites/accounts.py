@@ -61,6 +61,7 @@ def extend_portal(w: World, b: dict, s: Site) -> None:
     feats = b.get("features", [])
     if not {"service_start_stop", "install", "cancel_equipment"} & set(feats):
         return
+    s.nav.append(("/service", "Service"))
 
     def guard(request: Request):
         u = s.require(request)

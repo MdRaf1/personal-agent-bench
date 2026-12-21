@@ -259,6 +259,7 @@ def _baywallet_mount(w: World) -> Site:
     def send_get(request: Request):
         if (r := guard(request)):
             return r
+        w.view("web", "baywallet", "baywallet.view")
         return s.html("Send", w.tmpl(COVE_SEND, error=None, **ctx()), request)
 
     @s.app.post("/send", response_class=HTMLResponse)

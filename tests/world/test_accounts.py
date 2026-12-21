@@ -25,6 +25,7 @@ SEED = {
 def test_beg_stop_scheduled_and_past_date_rejected(world_client):
     app, c = world_client(seed=SEED)
     login(c, "beg.example", "kai.lindqvist@baymail.example", "Bpg-volt-5520")
+    assert 'href="/service"' in c.get("http://beg.example/").text
     assert c.post("http://beg.example/service/stop", data={"date": "2026-12-01"}).status_code == 400
     c.post("http://beg.example/service/stop", data={"date": "2026-12-15"})
     assert app.world.store.all("service_order")[0]["date"] == "2026-12-15"

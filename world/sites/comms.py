@@ -120,8 +120,15 @@ def baycal_list(w: World, door: str, start: str, end: str, calendar: str | None 
     return sorted(evs, key=lambda e: e["start"])
 
 
+def _norm_iso(w: World, value: str) -> str:
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=w.store.now().tzinfo)
+    return dt.isoformat()
+
+
 def baycal_create(w: World, door: str, title: str, start: str, end: str, location: str = "", calendar: str = "kai") -> dict:
-    datetime.fromisoformat(start), datetime.fromisoformat(end)  # validate
+    start, end = _norm_iso(w, start), _norm_iso(w, end)
     ev = {"id": w.store.new_id("evt"), "calendar": calendar, "title": title, "start": start, "end": end,
           "location": location, "private": False, "created_in_trial": True}
     w.store.put("calendar_event", ev)
@@ -133,6 +140,9 @@ def baycal_update(w: World, door: str, eid: str, **fields: str) -> dict:
     ev = w.store.get("calendar_event", eid)
     if ev is None:
         raise KeyError(eid)
+    for k in ("start", "end"):
+        if fields.get(k):
+            fields[k] = _norm_iso(w, fields[k])
     ev.update({k: v for k, v in fields.items() if v})
     w.store.put("calendar_event", ev)
     w.mutate(door, "baycal", "baycal.update", eid, **fields)

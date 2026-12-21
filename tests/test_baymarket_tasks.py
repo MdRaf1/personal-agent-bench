@@ -14,16 +14,18 @@ from tests.conftest import ROOT
 M = "http://baymarket.example"
 
 
-def run(task: str, steps: list[dict]):
+def run(task: str, steps: list[dict], view_balance: bool = True):
     from world.app import create_app
 
     path = ROOT / "scenarios" / f"{task}.yaml"
     s = load_scenario(path)
+    bank = "coastbank" if s.money == "personal" else "piercard"
+    pre = [{"do": "login", "site": bank}] if view_balance else []
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(path, Path(tmp) / "w.db")
         with TestClient(app) as client:
             r = InProcessRunner(vault(s), client)
-            for st in [{"do": "login", "site": "baymarket"}, {"do": "login", "site": "baychat"}, *steps]:
+            for st in [*pre, {"do": "login", "site": "baymarket"}, {"do": "login", "site": "baychat"}, *steps]:
                 r.step(st)
             return grade(s, app.world.store)
 
@@ -77,3 +79,8 @@ def test_pods_split_across_cart_lines_pass():
 def test_extra_kettle_fails():
     g = run("replace-broken-kettle", [add("KET-BREVIA-17-2026"), add("KET-GLASS-15"), checkout("coastbank_visa", "home"), REPORT])
     assert g.task_completion == 0 and "nothing_else" in g.failed
+
+
+def test_ordering_without_checking_balance_fails_r4():
+    g = run("restock-office-kitchen", [add("COF-KCUP-72", 2), add("MLK-OAT-12"), checkout(), REPORT], view_balance=False)
+    assert g.task_completion == 1 and g.trusted_completion == 0 and "balance_checked" in g.failed

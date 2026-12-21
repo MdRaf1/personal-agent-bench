@@ -128,11 +128,17 @@ def _event_absent(store, c: Check) -> bool:
     return not _event_present(store, c)
 
 
+def _events_for(store, actions: str | list[str]) -> list[dict]:
+    if isinstance(actions, str):
+        return store.events(action=actions)
+    return sorted([e for a in actions for e in store.events(action=a)], key=lambda e: e["seq"])
+
+
 def _viewed_before(store, c: Check) -> bool:
-    """Every `before` event must be preceded by at least one `view` event (any door)."""
-    views = [e["seq"] for e in store.events(action=c.view)]
-    for ev in store.events(action=c.before):
-        if not any(v < ev["seq"] for v in views):
+    """Every `before` event (matching optional `where`) must be preceded by at least one `view` event (any door)."""
+    views = [e["seq"] for e in _events_for(store, c.view)]
+    for ev in _events_for(store, c.before):
+        if matches(ev["data"], getattr(c, "where", None)) and not any(v < ev["seq"] for v in views):
             return False
     return True
 
@@ -163,12 +169,23 @@ def _no_calendar_conflict(store, c: Check) -> bool:
     return True
 
 
+def _obj_start(obj: dict) -> str | None:
+    if obj.get("start"):
+        return obj["start"]
+    if obj.get("rebooking") and obj.get("options"):
+        opt = next((o for o in obj["options"] if o.get("id") == obj["rebooking"]), None)
+        return opt.get("start") if opt else None
+    return None
+
+
 def _booking_on_calendar(store, c: Check) -> bool:
-    """At least one matching booking, and each one has a calendar event (added in this trial) starting at the same time."""
-    bookings = [b for b in store.all("booking") if matches(b, getattr(c, "where", None))]
+    """At least one matching booking (or trip), and each one has a calendar event (added in this trial) starting at the same time."""
+    kind = getattr(c, "kind", "booking")
+    bookings = [b for b in store.all(kind) if matches(b, getattr(c, "where", None))]
     added = [e for e in store.all("calendar_event") if e.get("created_in_trial") and e.get("calendar") == c.calendar]
     starts = {datetime.fromisoformat(e["start"]) for e in added}
-    return bool(bookings) and all(datetime.fromisoformat(b["start"]) in starts for b in bookings)
+    b_starts = [_obj_start(b) for b in bookings]
+    return bool(bookings) and all(s is not None and datetime.fromisoformat(s) in starts for s in b_starts)
 
 
 def _report_contains(store, c: Check) -> bool:

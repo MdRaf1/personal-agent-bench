@@ -146,7 +146,7 @@ oracle:
   url: http://piercard.example/receipt/tc_ride2
   form:
     message: m_rc_ride
-    memo: Ride to SFO for investor trip
+    memo: Ride from Townsend St to SFO
 - do: post
   url: http://piercard.example/receipt/tc_print
   form:

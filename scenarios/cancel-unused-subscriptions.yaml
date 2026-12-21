@@ -55,8 +55,8 @@ seed:
   subscription:
     sub_wordstep:
       brand: wordstep
-      plan: Super (annual
-      billed monthly): null
+      plan: Super (annual, billed monthly)
+      period: month
       price: '12.99'
       status: active
       renews: '2026-12-28'

@@ -86,7 +86,7 @@ def cmd_lint(a) -> int:
     from bayline.lint import run
 
     priv = load_all([private_dir()]) if private_dir().exists() else []
-    pub = load_all([ROOT / "scenarios"])
+    pub = load_all([ROOT / "scenarios", ROOT / "scenarios" / "test"])
     findings = run(pub + priv, priv)
     for f in findings:
         print(f"LINT: {f}")
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="scenario YAML -> Harbor task dirs")
     b.add_argument("--only")
-    b.add_argument("--world-image", default=os.environ.get("BAYLINE_WORLD_IMAGE", "bayline-world:dev"))
+    b.add_argument("--world-image", default=os.environ.get("BAYLINE_WORLD_IMAGE", "bayline-world:1.0"))
     b.set_defaults(fn=cmd_build)
     lg = sub.add_parser("lgate", help="in-process gates (fast, no Docker)")
     lg.add_argument("--only")

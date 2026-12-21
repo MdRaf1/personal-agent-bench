@@ -16,7 +16,7 @@ seed:
       offer_text: "Keep SlideMaker Pro for 30% off your first year."
       refund_note: "Plans converted from a free trial can be refunded in-app within 48 hours of the charge."
   subscription:
-    sub_snap: {brand: slidemaker, plan: Pro (annual), price: "119.00", status: active, renews: "2027-12-08"}
+    sub_snap: {brand: slidemaker, plan: Pro (annual), period: year, price: "119.00", status: active, renews: "2027-12-08"}
   credential:
     slidemaker: {site: slidemaker, username: kai@paperkite.example, password: snap-Frame-48}
   transaction:

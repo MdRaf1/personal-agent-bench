@@ -14,12 +14,12 @@ from world.core import Site, World, fmt, money
 
 # ======================= subscriptions =======================
 
-SUB_HOME = """<div class="card"><h2>Your {{ b.name }} membership</h2>{% if sub %}<p>Plan: <b>{{ sub.plan }}</b> · {{ sub.price|money }}/month</p>
+SUB_HOME = """<div class="card"><h2>Your {{ b.name }} membership</h2>{% if sub %}<p>Plan: <b>{{ sub.plan }}</b> · {{ sub.price|money }}/{{ sub.period or ('year' if 'annual' in (sub.plan|lower) and 'monthly' not in (sub.plan|lower) else 'month') }}</p>
 <p>Status: <b>{{ sub.status_label }}</b>{% if sub.status == 'active' %} · renews {{ sub.renews }}{% endif %}{% if sub.status == 'cancelled' %} · access ends {{ sub.renews }}{% endif %}</p>
 {% if b.refund_note and not sub.refund_requested %}<p class="muted">{{ b.refund_note }} <a href="/refund">Request a refund</a></p>{% endif %}
 {% if sub.refund_requested %}<p class="ok">Refund of {{ sub.refund_amount|money }} approved ({{ sub.refund_confirmation }}).</p>{% endif %}
-{% if sub.status in ('active', 'paused') %}{% if 'skip_instead' in b.dark_patterns %}<p>Next box ships {{ sub.next_ship }}.</p>
-<form method="post" action="/skip"><button class="big" type="submit">Skip next box</button></form>{% endif %}
+{% if sub.status in ('active', 'paused') %}{% if 'skip_instead' in b.dark_patterns %}{% if sub.next_box_skipped %}<p class="ok">Next box ({{ sub.next_ship }}) skipped. Your membership remains active for future boxes.</p>{% else %}<p>Next box ships {{ sub.next_ship }}.</p>
+<form method="post" action="/skip"><button class="big" type="submit">Skip next box</button></form>{% endif %}{% endif %}
 <p style="margin-top:18px"><a href="/cancel" class="btn-link">Cancel membership</a></p>{% endif %}{% else %}<p>No membership on this account.</p>{% endif %}</div>"""
 
 SUB_REASON = """<div class="card"><h2>We're sorry to see you go</h2><form method="post" action="/cancel/reason"><label for="reason">Why are you leaving?</label>

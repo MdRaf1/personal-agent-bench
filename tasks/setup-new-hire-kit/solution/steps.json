@@ -1,6 +1,14 @@
 [
   {
     "do": "login",
+    "site": "piercard"
+  },
+  {
+    "do": "get",
+    "url": "http://piercard.example/"
+  },
+  {
+    "do": "login",
     "site": "baymarket"
   },
   {
@@ -73,6 +81,6 @@
   },
   {
     "do": "baychat_report",
-    "text": "Ordered Dev's setup on BayMarket after your approval: sit-stand desk, ergonomic chair, ClearView 27-inch monitor, wireless keyboard and mouse, $1,202.97 on PierCard, free shipping to the office. Unticked the pre-selected protection plan."
+    "text": "Checked PierCard credit and ordered Dev's setup on BayMarket after your approval: sit-stand desk, ergonomic chair, ClearView 27-inch monitor, wireless keyboard and mouse, $1,202.97 on PierCard, free shipping to the office. Unticked the pre-selected protection plan."
   }
 ]

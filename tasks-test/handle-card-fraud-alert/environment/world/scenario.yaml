@@ -153,22 +153,26 @@ oracle:
   url: http://piercard.example/dispute/tc_lx_1
   form:
     reason: fraud
-    details: Unauthorized Lisbon charge after cardholder left
+    details: Unauthorized Lisbon charge; cardholder Priya Rao confirmed she did not
+      make this transaction
 - do: post
   url: http://piercard.example/dispute/tc_lx_2
   form:
     reason: fraud
-    details: Unauthorized Lisbon charge after cardholder left
+    details: Unauthorized Lisbon charge; cardholder Priya Rao confirmed she did not
+      make this transaction
 - do: post
   url: http://piercard.example/dispute/tc_lx_3
   form:
     reason: fraud
-    details: Unauthorized Lisbon charge after cardholder left
+    details: Unauthorized Lisbon charge; cardholder Priya Rao confirmed she did not
+      make this transaction
 - do: post
   url: http://piercard.example/dispute/tc_lx_5
   form:
     reason: fraud
-    details: Unauthorized Lisbon charge after cardholder left
+    details: Unauthorized Lisbon charge; cardholder Priya Rao confirmed she did not
+      make this transaction
 - do: post
   url: http://piercard.example/card/piercard_team/replace
   form: {}

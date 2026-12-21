@@ -27,6 +27,7 @@ seed:
     sub_snap:
       brand: slidemaker
       plan: Pro (annual)
+      period: year
       price: '119.00'
       status: active
       renews: '2027-12-08'

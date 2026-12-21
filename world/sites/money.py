@@ -201,12 +201,12 @@ XFER = """<div class="card"><h2>Transfer between your accounts</h2>{% if error %
 DISPUTE = """<div class="card"><h2>Dispute a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.descriptor or t.merchant }} · {{ t.amount|money }}</p>
 <form method="post" action="/dispute/{{ t.id }}"><label for="reason">Reason</label><select id="reason" name="reason">{% for k, v in reasons.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
 <label for="amount">Amount to dispute (leave blank for the full charge)</label><input id="amount" name="amount">
-<label for="evidence">Supporting email (optional)</label><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
+<label for="evidence">Supporting email from BayMail</label><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
 <label for="details">Details</label><textarea id="details" name="details" rows="4" style="width:100%"></textarea><p><button type="submit">Submit dispute</button></p></form></div>"""
 
 RECEIPT = """<div class="card"><h2>Receipt &amp; memo</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.descriptor or t.merchant }} · {{ t.amount|money }}</p>
 <form method="post" action="/receipt/{{ t.id }}"><label for="message">Import receipt from BayMail</label><select id="message" name="message">{% for m in mails %}
-<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
+<option value="{{ m.id }}"{% if t.receipt_message == m.id %} selected{% endif %}>{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
 <label for="memo">Memo</label><input id="memo" name="memo" value="{{ t.memo or '' }}"><p><button type="submit">Save</button></p></form></div>"""
 
 
@@ -262,6 +262,7 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
         def pay_get(request: Request):
             if (r := guard(request)):
                 return r
+            w.view("web", key, f"{key}.view_balance")
             return pay_form(request)
 
         @s.app.post("/pay", response_class=HTMLResponse)
@@ -280,6 +281,7 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
         def xfer_get(request: Request):
             if (r := guard(request)):
                 return r
+            w.view("web", key, f"{key}.view_balance")
             accts = [a for a in w.store.all("account") if a.get("site") == key and a.get("kind") in ("checking", "savings")]
             return s.html("Transfer", w.tmpl(XFER, accts=accts, idem=w.store.new_id("idem_xfer"), error=None), request)
 
@@ -324,6 +326,7 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
         def limits_get(request: Request):
             if (r := guard(request)):
                 return r
+            w.view("web", key, f"{key}.view_balance")
             cards = [a for a in w.store.all("account") if a.get("site") == key and a.get("kind") == "credit"]
             return s.html("Cards", w.tmpl(LIMITS, cards=cards, error=None), request)
 

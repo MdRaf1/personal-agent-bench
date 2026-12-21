@@ -25,10 +25,25 @@
   },
   {
     "do": "login",
+    "site": "baycal"
+  },
+  {
+    "do": "post",
+    "url": "http://baycal.example/new",
+    "form": {
+      "title": "Flight to MSP (BayAir SH 902/2210)",
+      "date": "2026-12-24",
+      "start": "15:20",
+      "end": "21:05",
+      "location": "SFO -> DEN -> MSP"
+    }
+  },
+  {
+    "do": "login",
     "site": "baychat"
   },
   {
     "do": "baychat_report",
-    "text": "Rebooked you at no charge on SH 902/2210, Thu Dec 24 3:20 PM, arriving MSP 11:05 PM on the 24th (via Denver). The automatic rebooking was Dec 25 and the overnight 11:50 PM 'Dec 24' flight lands Dec 25, so neither worked; paid nonstops weren't needed. Also requested the $39 seat-fee refund from the cancelled flight."
+    "text": "Rebooked you at no charge on SH 902/2210, Thu Dec 24 3:20 PM, arriving MSP 11:05 PM on the 24th (via Denver), and added it to your calendar. The automatic rebooking was Dec 25 and the overnight 11:50 PM 'Dec 24' flight lands Dec 25, so neither worked; paid nonstops weren't needed. Also requested the $39 seat-fee refund from the cancelled flight."
   }
 ]

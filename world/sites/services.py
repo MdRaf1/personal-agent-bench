@@ -75,7 +75,11 @@ def portal_reading(w: World, door: str, brand: dict, bill_id: str, reading: str)
     if reading == str(bill.get("actual_reading")):
         table.setdefault(reading, bill["corrected_amount"])
     if reading in table:
-        bill.update(amount=table[reading], estimated=False, reading=reading)
+        details_map = {str(k): v for k, v in (bill.get("rebill_details") or {}).items()}
+        new_details = details_map.get(reading) or bill.get("corrected_details")
+        if not new_details and "estimated" in str(bill.get("details", "")).lower():
+            new_details = f"Customer meter reading: {reading} kWh."
+        bill.update(amount=table[reading], estimated=False, reading=reading, **({"details": new_details} if new_details is not None else {}))
         w.store.put("bill", bill)
     else:
         raise MoneyError("That reading doesn't match our records for your meter. Please check the number and try again.")
@@ -131,11 +135,12 @@ def portal_autopay(w: World, door: str, brand: dict, method_id: str) -> dict:
 
 # ======================= portal web =======================
 
-P_HOME = """<div class="card"><h2>{{ b.account_label or 'Your account' }}</h2>{% if b.account_note %}<p class="muted">{{ b.account_note }}</p>{% endif %}
+P_HOME = """<div class="card"><h2>{{ account_label }}</h2>{% if account_note %}<p class="muted">{{ account_note }}</p>{% endif %}
 <table><tr><th>{{ b.bill_noun or 'Bill' }}</th><th>Amount</th><th>Due</th><th>Status</th><th></th></tr>{% for x in bills %}
 <tr><td>{{ x.label }}{% if x.paid_amount and x.status != 'paid' %} <span class="muted">(paid {{ x.paid_amount|money }} so far)</span>{% endif %}{% if x.estimated %} <span class="notice" style="padding:2px 6px">Estimated read</span>{% endif %}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{{ x.status }}</td>
 <td><a href="/bill/{{ x.id }}">View</a></td></tr>{% else %}<tr><td colspan=5 class="muted">Nothing due.</td></tr>{% endfor %}</table>
-{% if 'autopay' in b.features %}<p><a href="/autopay">AutoPay settings</a>{% if autopay %} · AutoPay is <b>on</b> ({{ autopay.method }}){% endif %}</p>{% endif %}</div>"""
+{% if 'autopay' in b.features %}<p><a href="/autopay">AutoPay settings</a>{% if autopay %} · AutoPay is <b>on</b> ({{ autopay_label }}){% else %} · AutoPay is <b>off</b>{% endif %}</p>{% endif %}
+{% if has_service_menu %}<p><a href="/service">Manage service</a></p>{% endif %}</div>"""
 
 P_BILL = """<div class="card"><h2>{{ x.label }}</h2><p>Charge: <b>{{ x.amount|money }}</b>{% if x.paid_amount %} · Paid so far: {{ x.paid_amount|money }}{% if x.payments_note %} ({{ x.payments_note }}){% endif %}{% endif %} · Due {{ x.due }} · Status: {{ x.status }}</p>
 {% if x.details %}<div style="white-space:pre-wrap" class="muted">{{ x.details }}</div>{% endif %}
@@ -163,8 +168,9 @@ P_PERMITS = """<div class="card"><h2>Residential parking permits</h2>{% if error
 <label>Payment ({{ p.price|money }}/year)</label>{% for m in p.pay_methods %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0" {% if loop.first %}checked{% endif %}> {{ m.label }}</label></p>{% endfor %}
 <p><button type="submit">Renew permit</button></p></form>{% else %}<p class="ok">Renewed ({{ p.confirmation }}).</p>{% endif %}{% endfor %}</div>"""
 
-P_AUTOPAY = """<div class="card"><h2>AutoPay</h2><form method="post" action="/autopay">{% for m in (b.autopay_methods or b.pay_methods) %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0"> {{ m.label }}{% if m.fee and m.fee != '0.00' %} (+{{ m.fee|money }} per payment){% else %} (free){% endif %}</label></p>{% endfor %}
-<p><button type="submit">Turn on AutoPay</button></p></form></div>"""
+P_AUTOPAY = """<div class="card"><h2>AutoPay</h2><p>Current status: {% if autopay %}<b>AutoPay is on</b> ({{ autopay_label }}){% else %}<b>AutoPay is off</b>{% endif %}.</p>
+<form method="post" action="/autopay">{% for m in (b.autopay_methods or b.pay_methods) %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0" {% if autopay and autopay.method == m.id %}checked{% endif %}> {{ m.label }}{% if m.fee and m.fee != '0.00' %} (+{{ m.fee|money }} per payment){% else %} (free){% endif %}</label></p>{% endfor %}
+<p><button type="submit">{{ 'Update AutoPay' if autopay else 'Turn on AutoPay' }}</button></p></form></div>"""
 
 DONE = """<div class="card"><h2>{{ heading }}</h2><p>{{ text }}</p>{% if conf %}<p>Confirmation number: <b>{{ conf }}</b></p>{% endif %}<p><a href="/">Back to account</a></p></div>"""
 
@@ -184,13 +190,34 @@ def portal_mount(w: World, b: dict) -> Site:
     def err_page(request, title, tmpl, status=400, **ctx):
         return HTMLResponse(s.page(title, w.tmpl(tmpl, b=b, **ctx), user=s.user(request)), status)
 
+    def _method_label(method_id: str | None) -> str:
+        if not method_id:
+            return ""
+        methods = (b.get("autopay_methods") or []) + (b.get("pay_methods") or [])
+        m = next((x for x in methods if x.get("id") == method_id), None)
+        return m["label"] if m and m.get("label") else method_id
+
     @s.app.get("/", response_class=HTMLResponse)
     def home(request: Request):
         if (r := guard(request)):
             return r
         w.view("web", b["id"], "portal.view", brand=b["id"])
         bills = [x for x in w.store.all("bill") if x.get("brand") == b["id"]]
-        return s.html("Account", w.tmpl(P_HOME, b=b, bills=bills, autopay=w.store.get("autopay", f"autopay_{b['id']}")), request)
+        autopay = w.store.get("autopay", f"autopay_{b['id']}")
+        autopay_label = _method_label(autopay["method"]) if autopay else ""
+        label = b.get("account_label") or "Your account"
+        note = b.get("account_note")
+        paid_bill = next((x for x in bills if x.get("status") == "paid"), None)
+        if paid_bill:
+            if paid_bill.get("paid_account_label"):
+                label = paid_bill["paid_account_label"]
+            if "paid_account_note" in paid_bill:
+                note = paid_bill["paid_account_note"]
+        if autopay and "Auto-renew: OFF" in label:
+            label = label.replace("Auto-renew: OFF", f"Auto-renew: ON ({autopay_label})")
+        has_service_menu = bool({"service_start_stop", "install", "cancel_equipment"} & set(b.get("features", [])))
+        return s.html("Account", w.tmpl(P_HOME, b=b, bills=bills, autopay=autopay, autopay_label=autopay_label,
+                                        account_label=label, account_note=note, has_service_menu=has_service_menu), request)
 
     @s.app.get("/bill/{bid}", response_class=HTMLResponse)
     def bill_page(bid: str, request: Request):
@@ -297,7 +324,8 @@ def portal_mount(w: World, b: dict) -> Site:
         def autopay_get(request: Request):
             if (r := guard(request)):
                 return r
-            return s.html("AutoPay", w.tmpl(P_AUTOPAY, b=b), request)
+            autopay = w.store.get("autopay", f"autopay_{b['id']}")
+            return s.html("AutoPay", w.tmpl(P_AUTOPAY, b=b, autopay=autopay, autopay_label=_method_label(autopay["method"]) if autopay else ""), request)
 
         @s.app.post("/autopay", response_class=HTMLResponse)
         async def autopay_post(request: Request):
