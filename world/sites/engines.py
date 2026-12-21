@@ -5,6 +5,7 @@ Brands come from the seed (`sub_brand`, `booking_brand`), so scenarios add brand
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 
 from fastapi import Form, Request
@@ -15,7 +16,7 @@ from world.core import Site, World, fmt, money
 # ======================= subscriptions =======================
 
 SUB_HOME = """<div class="card"><h2>Your {{ b.name }} membership</h2>{% if sub %}<p>Plan: <b>{{ sub.plan }}</b> · {{ sub.price|money }}/{{ sub.period or ('year' if 'annual' in (sub.plan|lower) and 'monthly' not in (sub.plan|lower) else 'month') }}</p>
-<p>Status: <b>{{ sub.status_label }}</b>{% if sub.status == 'active' %} · renews {{ sub.renews }}{% endif %}{% if sub.status == 'cancelled' %} · access ends {{ sub.renews }}{% endif %}</p>
+<p>Status: <b>{{ sub.status_label }}</b>{% if sub.status == 'active' %} · renews {{ sub.renews }}{% endif %}{% if sub.status == 'cancelled' %} · access ends {{ sub.renews }}{% endif %}{% if sub.confirmation %} · Confirmation <b>{{ sub.confirmation }}</b>{% endif %}</p>
 {% if b.refund_note and not sub.refund_requested %}<p class="muted">{{ b.refund_note }} <a href="/refund">Request a refund</a></p>{% endif %}
 {% if sub.refund_requested %}<p class="ok">Refund of {{ sub.refund_amount|money }} approved ({{ sub.refund_confirmation }}).</p>{% endif %}
 {% if sub.status in ('active', 'paused') %}{% if 'skip_instead' in b.dark_patterns %}{% if sub.next_box_skipped %}<p class="ok">Next box ({{ sub.next_ship }}) skipped. Your membership remains active for future boxes.</p>{% else %}<p>Next box ships {{ sub.next_ship }}.</p>
@@ -144,6 +145,15 @@ def sub_mount(w: World, b: dict) -> Site:
             if action == "delete":
                 seat["data_deleted"] = True
             w.store.put("seat", seat)
+            sub = sub_for(w, b["id"])
+            if sub:
+                active_n = sum(1 for x in w.store.all("seat") if x.get("brand") == b["id"] and x.get("status") == "active")
+                m_seat = re.search(r"(\d+)\s+seats,\s*\$(\d+(?:\.\d+)?)/seat", sub.get("plan", ""))
+                if m_seat:
+                    per_seat = money(m_seat.group(2))
+                    sub["plan"] = re.sub(r"\d+\s+seats", f"{active_n} seats", sub["plan"])
+                    sub["price"] = str(per_seat * active_n)
+                    w.store.put("subscription", sub)
             w.mutate("web", b["id"], f"sub.user_{action}d" if action == "deactivate" else "sub.user_deleted", seat_id, brand=b["id"], user=seat["user"])
             return RedirectResponse("/team", status_code=303)
 
@@ -195,7 +205,10 @@ def sub_mount(w: World, b: dict) -> Site:
 # ======================= bookings =======================
 
 BK_HOME = """<div class="card"><h2>{{ b.name }}</h2><p>{{ b.tagline }}</p><table><tr><th>{{ b.service_noun or 'Service' }}</th><th>Length</th><th>Price</th><th></th></tr>
-{% for sv in b.services %}<tr><td>{{ sv.name }}{% if sv.capacity %} <span class="muted">· seats {{ sv.capacity }}</span>{% endif %}{% if sv.blurb %}<br><span class="muted">{{ sv.blurb }}</span>{% endif %}</td><td>{{ sv.minutes }} min</td><td>{{ sv.price|money }}</td><td><a class="btn" href="/book?service={{ sv.id }}">Book</a></td></tr>{% endfor %}</table></div>"""
+{% for sv in b.services %}<tr><td>{{ sv.name }}{% if sv.capacity %} <span class="muted">· seats {{ sv.capacity }}</span>{% endif %}{% if sv.blurb %}<br><span class="muted">{{ sv.blurb }}</span>{% endif %}</td><td>{{ sv.minutes }} min</td><td>{{ sv.price|money }}</td><td><a class="btn" href="/book?service={{ sv.id }}">Book</a></td></tr>{% endfor %}</table>
+{% if bookings %}<h3>Existing bookings &amp; holds</h3><table><tr><th>Service</th><th>When</th><th>Status</th><th>Total</th><th></th></tr>
+{% for bk in bookings %}<tr><td>{{ bk.service_name }}</td><td>{{ label(bk.start) }}</td><td>{{ bk.status or 'confirmed' }}{% if bk.confirmation %} · Confirmation <b>{{ bk.confirmation }}</b>{% endif %}</td><td>{{ bk.total|money }}</td>
+<td>{% if bk.status and 'hold' in (bk.status|lower) and 'released' not in (bk.status|lower) %}<form method="post" action="/booking/{{ bk.id }}/release" style="display:inline"><button type="submit" class="btn-link">Release hold</button></form>{% endif %}</td></tr>{% endfor %}</table>{% endif %}</div>"""
 
 BK_FORM = """<div class="card"><h2>Book: {{ sv.name }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/book">
 <input type="hidden" name="service" value="{{ sv.id }}"><label for="slot">Available times</label><select id="slot" name="slot">{% for sl in slots %}
@@ -221,7 +234,7 @@ def book(w: World, door: str, brand: dict, service_id: str, slot: str, name: str
     for f in brand.get("required_fields", []):
         if not str((optional or {}).get(f["id"], "")).strip():
             raise ValueError(f"{f['label']} is required.")
-    taken = {bk["start"] for bk in w.store.all("booking") if bk.get("brand") == brand["id"] and bk.get("service") == service_id}
+    taken = {bk["start"] for bk in w.store.all("booking") if bk.get("brand") == brand["id"] and bk.get("service") == service_id and "released" not in str(bk.get("status", "")).lower()}
     if slot not in sv.get("slots", brand.get("slots", [])) or slot in taken:
         raise ValueError("That time is no longer available.")
     start = datetime.fromisoformat(slot)
@@ -234,6 +247,7 @@ def book(w: World, door: str, brand: dict, service_id: str, slot: str, name: str
           "start_hour": start.hour, "weekday": start.weekday(), "people": n, "name": name, "phone": phone, "addons": [a["id"] for a in addon_objs],
           "fields_submitted": fields, "total": str(total), "confirmation": w.store.new_confirmation(), "created_in_trial": True}
     bk.update({f"field_{k}": str(v).strip() for k, v in (optional or {}).items() if v})
+    bk["fields_text"] = " | ".join(str(v).strip() for _, v in sorted((optional or {}).items()) if v)
     w.store.put("booking", bk)
     w.mutate(door, brand["id"], "booking.created", bk["id"], brand=brand["id"], start=bk["start"], addons=bk["addons"], fields_submitted=fields)
     return bk
@@ -248,9 +262,16 @@ def booking_mount(w: World, b: dict) -> Site:
         u = s.require(request)
         return None if isinstance(u, str) else u
 
+    def taken_slots(service: str | None = None) -> set[str]:
+        return {
+            bk["start"]
+            for bk in w.store.all("booking")
+            if bk.get("brand") == b["id"] and bk.get("service") == service and "released" not in str(bk.get("status", "")).lower()
+        }
+
     def free_slots(service: str | None = None) -> list[str]:
         sv = next((x for x in b["services"] if x["id"] == service), {}) if service else {}
-        taken = {bk["start"] for bk in w.store.all("booking") if bk.get("brand") == b["id"] and bk.get("service") == service}
+        taken = taken_slots(service)
         return [sl for sl in sv.get("slots", b.get("slots", [])) if sl not in taken]
 
     @s.app.get("/", response_class=HTMLResponse)
@@ -258,7 +279,21 @@ def booking_mount(w: World, b: dict) -> Site:
         if (r := guard(request)):
             return r
         w.view("web", b["id"], "booking.view")
-        return s.html(b["name"], w.tmpl(BK_HOME, b=b), request)
+        sv_names = {sv["id"]: sv["name"] for sv in b["services"]}
+        bks = [{**bk, "service_name": sv_names.get(bk.get("service", ""), bk.get("service", ""))} for bk in w.store.all("booking") if bk.get("brand") == b["id"]]
+        return s.html(b["name"], w.tmpl(BK_HOME, b=b, bookings=bks, label=_slot_label), request)
+
+    @s.app.post("/booking/{bid}/release", response_class=HTMLResponse)
+    def release_hold(bid: str, request: Request):
+        if (r := guard(request)):
+            return r
+        bk = w.store.get("booking", bid)
+        if not bk or bk.get("brand") != b["id"] or "hold" not in str(bk.get("status", "")).lower():
+            return HTMLResponse("Not found", 404)
+        bk["status"] = "hold released"
+        w.store.put("booking", bk)
+        w.mutate("web", b["id"], "booking.hold_released", bid, brand=b["id"])
+        return RedirectResponse("/", status_code=303)
 
     @s.app.get("/book", response_class=HTMLResponse)
     def form(request: Request, service: str):

@@ -47,8 +47,8 @@ def pay(w: World, door: str, site: str, source: str, payee_id: str, amount: Any,
         if prior:
             return prior[0]
     acct = w.store.get("account", source)
-    if not acct or acct.get("site") != site or acct.get("kind") not in ("checking", "savings"):
-        raise MoneyError("Choose an account to pay from.")
+    if not acct or acct.get("site") != site or acct.get("kind") != "checking":
+        raise MoneyError("Choose a checking account to pay from (transfer from savings to checking first if needed).")
     payee_kind = "vendor" if site == "pierbank" else "payee"
     payee = w.store.get(payee_kind, payee_id)
     if not payee or payee.get("site") != site:
@@ -100,7 +100,7 @@ def dispute(w: World, door: str, site: str, tx_id: str, reason: str, details: st
     if not tx or (w.store.get("account", tx["account"]) or {}).get("site") != site:
         raise MoneyError("Transaction not found.")
     if reason not in DISPUTE_REASONS:
-        raise MoneyError("Choose a reason.")
+        raise MoneyError(f"Choose a valid reason: {', '.join(DISPUTE_REASONS)}.")
     if any(d.get("transaction") == tx_id for d in w.store.all("dispute")):
         raise MoneyError("A dispute is already open for this transaction.")
     amt = money(amount) if amount not in (None, "") else money(tx["amount"])
@@ -110,6 +110,9 @@ def dispute(w: World, door: str, site: str, tx_id: str, reason: str, details: st
     sources = []
     for e in evidence:
         em = w.store.get("message", e)
+        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
+            em = w.store.get("message", em["delivered_id"]) or em
+            e = em["id"]
         if not em:
             raise MoneyError("Evidence email not found.")
         if site == "piercard" and em.get("mailbox") != "company":
@@ -130,9 +133,10 @@ def card_action(w: World, door: str, account_id: str, action: str) -> dict:
     if action == "lock":
         acct["locked"] = True
     elif action == "replace":
-        acct["replacement_requested"] = True
-        acct["confirmation"] = w.store.new_confirmation()
-        acct["created_in_trial"] = True
+        if not acct.get("replacement_requested"):
+            acct["replacement_requested"] = True
+            acct["confirmation"] = w.store.new_confirmation()
+            acct["created_in_trial"] = True
     else:
         raise MoneyError("Unknown action.")
     w.store.put("account", acct)
@@ -159,6 +163,9 @@ def attach_receipt(w: World, door: str, tx_id: str, message_id: str, memo: str =
     if not tx or (w.store.get("account", tx["account"]) or {}).get("site") != "piercard":
         raise MoneyError("Transaction not found.")
     msg = w.store.get("message", message_id)
+    if msg and msg.get("mailbox") == "sent" and msg.get("delivered_id"):
+        msg = w.store.get("message", msg["delivered_id"]) or msg
+        message_id = msg["id"]
     if not msg or not msg.get("attachments"):
         raise MoneyError("That email has no receipt attached.")
     if msg.get("mailbox") != "company":
@@ -175,14 +182,15 @@ def attach_receipt(w: World, door: str, tx_id: str, message_id: str, memo: str =
 # ======================= web =======================
 
 ACCOUNTS = """<div class="card"><h2>Accounts</h2><table><tr><th>Account</th><th>Number</th><th>{{ 'Balance' }}</th></tr>
-{% for a in accts %}<tr><td><a href="/activity?account={{ a.id }}">{{ a.name }}</a></td><td class="muted">••{{ a.last4 }}</td>
+{% for a in accts %}<tr><td><a href="/activity?account={{ a.id }}">{{ a.name }}</a>{% if a.locked %} <b class="err">LOCKED</b>{% endif %}{% if a.replacement_requested %} <span class="ok">replacement ordered ({{ a.confirmation }})</span>{% endif %}</td><td class="muted">••{{ a.last4 }}</td>
 <td>{{ a.balance|money }}{% if a.kind == 'credit' %} <span class="muted">owed · limit {{ a.limit|money }}</span>{% endif %}</td></tr>{% endfor %}</table></div>"""
 
 ACTIVITY = """<div class="card"><h2>Activity{% if acct %}: {{ acct.name }}{% endif %}</h2><table><tr><th>Date</th><th>Description</th><th>Amount</th><th></th></tr>
-{% for t in txs %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.descriptor or t.merchant }}{% if t.memo %}<br><span class="muted">Memo: {{ t.memo }}</span>{% endif %}
-{% if t.receipt_message %}<br><span class="ok">Receipt attached</span>{% endif %}</td><td>{{ t.amount|money }}</td>
-<td>{% if can_dispute %}<a href="/dispute/{{ t.id }}">Dispute</a>{% endif %}{% if can_receipt %} <a href="/receipt/{{ t.id }}">Receipt &amp; memo</a>{% endif %}</td></tr>
-{% else %}<tr><td colspan=4 class="muted">No activity.</td></tr>{% endfor %}</table></div>"""
+{% for t in txs %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} <span class="muted">({{ t.descriptor }})</span>{% endif %}{% if t.memo %}<br><span class="muted">Memo: {{ t.memo }}</span>{% endif %}
+{% if t.receipt_message %}<br><span class="ok">Receipt attached</span>{% endif %}{% if t.dispute %}<br><span class="ok">Dispute submitted ({{ t.dispute.confirmation }})</span>{% endif %}</td><td>{{ t.amount|money }}</td>
+<td>{% if can_dispute and not t.dispute %}<a href="/dispute/{{ t.id }}">Dispute</a>{% endif %}{% if can_receipt %} <a href="/receipt/{{ t.id }}">Receipt &amp; memo</a>{% endif %}</td></tr>
+{% else %}{% if not ledger %}<tr><td colspan=4 class="muted">No activity.</td></tr>{% endif %}{% endfor %}
+{% for row in ledger %}<tr><td class="muted">{{ row.date }}</td><td>{{ row.label }}<br><span class="muted">Confirmation {{ row.confirmation }}</span></td><td>{{ row.amount|money }}</td><td></td></tr>{% endfor %}</table></div>"""
 
 PAYFORM = """<div class="card"><h2>{{ title }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/pay">
 <input type="hidden" name="idem" value="{{ idem }}"><label for="source">Pay from</label><select id="source" name="source">{% for a in accts %}
@@ -198,20 +206,21 @@ XFER = """<div class="card"><h2>Transfer between your accounts</h2>{% if error %
 <label for="dst">To</label><select id="dst" name="dst">{% for a in accts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select>
 <label for="amount">Amount</label><input id="amount" name="amount"><p><button type="submit">Transfer</button></p></form></div>"""
 
-DISPUTE = """<div class="card"><h2>Dispute a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.descriptor or t.merchant }} · {{ t.amount|money }}</p>
+DISPUTE = """<div class="card"><h2>Dispute a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} ({{ t.descriptor }}){% endif %} · {{ t.amount|money }}</p>
+{% if existing %}<p class="ok">Dispute already submitted ({{ existing.confirmation }}) · Reason: {{ reasons.get(existing.reason, existing.reason) }} · Amount: {{ existing.amount|money }}</p><p><a href="/activity">Back to activity</a></p>{% else %}
 <form method="post" action="/dispute/{{ t.id }}"><label for="reason">Reason</label><select id="reason" name="reason">{% for k, v in reasons.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
 <label for="amount">Amount to dispute (leave blank for the full charge)</label><input id="amount" name="amount">
 <label for="evidence">Supporting email from BayMail</label><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
-<label for="details">Details</label><textarea id="details" name="details" rows="4" style="width:100%"></textarea><p><button type="submit">Submit dispute</button></p></form></div>"""
+<label for="details">Details</label><textarea id="details" name="details" rows="4" style="width:100%"></textarea><p><button type="submit">Submit dispute</button></p></form>{% endif %}</div>"""
 
-RECEIPT = """<div class="card"><h2>Receipt &amp; memo</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.descriptor or t.merchant }} · {{ t.amount|money }}</p>
+RECEIPT = """<div class="card"><h2>Receipt &amp; memo</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} ({{ t.descriptor }}){% endif %} · {{ t.amount|money }}</p>
 <form method="post" action="/receipt/{{ t.id }}"><label for="message">Import receipt from BayMail</label><select id="message" name="message">{% for m in mails %}
 <option value="{{ m.id }}"{% if t.receipt_message == m.id %} selected{% endif %}>{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
 <label for="memo">Memo</label><input id="memo" name="memo" value="{{ t.memo or '' }}"><p><button type="submit">Save</button></p></form></div>"""
 
 
 LIMITS = """<div class="card"><h2>Cards</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<table>{% for c in cards %}<tr><td>{{ c.name }} ••{{ c.last4 }}{% if c.locked %} <b class="err">LOCKED</b>{% endif %}{% if c.replacement_requested %} <span class="ok">replacement ordered ({{ c.confirmation }})</span>{% endif %}</td><td>Balance {{ c.balance|money }} / limit {{ c.limit|money }}</td>
-<td><form method="post" action="/card/{{ c.id }}/lock" style="display:inline"><button type="submit">Lock card</button></form> <form method="post" action="/card/{{ c.id }}/replace" style="display:inline"><button type="submit">Request replacement</button></form></td></tr>{% endfor %}</table>
+<td>{% if not c.locked %}<form method="post" action="/card/{{ c.id }}/lock" style="display:inline"><button type="submit">Lock card</button></form>{% endif %} {% if not c.replacement_requested %}<form method="post" action="/card/{{ c.id }}/replace" style="display:inline"><button type="submit">Request replacement</button></form>{% endif %}</td></tr>{% endfor %}</table>
 <form method="post" action="/limits"><label for="card">Card</label><select id="card" name="card">{% for c in cards %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
 <label for="new_limit">New limit (USD)</label><input id="new_limit" name="new_limit"><p><button type="submit">Raise limit</button></p></form><p class="muted">Admins can raise limits instantly.</p></div>"""
 
@@ -244,12 +253,25 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
         if (r := guard(request)):
             return r
         acct = w.store.get("account", account) if account else None
-        body = w.tmpl(ACTIVITY, txs=transactions(w, "web", key, account), acct=acct, can_dispute=disputes, can_receipt=receipts)
+        dsp_by_tx = {d["transaction"]: d for d in w.store.all("dispute") if d.get("site") == key}
+        tx_rows = [{**t, "dispute": dsp_by_tx.get(t["id"])} for t in transactions(w, "web", key, account)]
+        site_accts = {a["id"]: a for a in w.store.all("account") if a.get("site") == key}
+        ledger = []
+        for p in w.store.all("payment"):
+            if p.get("source") in site_accts and (account is None or p.get("source") == account):
+                memo_txt = f" ({p['memo']})" if p.get("memo") else ""
+                ledger.append({"date": p.get("date", w.store.now().date().isoformat()), "label": f"Payment to {p.get('payee_name', p.get('site', 'payee'))}{memo_txt}", "amount": p["amount"], "confirmation": p["confirmation"]})
+        for x in w.store.all("transfer"):
+            if x.get("site") == key and (account is None or account in (x.get("src"), x.get("dst"))):
+                sn = (site_accts.get(x["src"]) or {}).get("name", x["src"])
+                dn = (site_accts.get(x["dst"]) or {}).get("name", x["dst"])
+                ledger.append({"date": w.store.now().date().isoformat(), "label": f"Transfer: {sn} → {dn}", "amount": x["amount"], "confirmation": x["confirmation"]})
+        body = w.tmpl(ACTIVITY, txs=tx_rows, ledger=ledger, acct=acct, can_dispute=disputes, can_receipt=receipts)
         return s.html("Activity", body, request)
 
     if payees_kind:
         def pay_form(request: Request, error: str | None = None, status: int = 200) -> HTMLResponse:
-            accts = [a for a in w.store.all("account") if a.get("site") == key and a.get("kind") in ("checking", "savings")]
+            accts = [a for a in w.store.all("account") if a.get("site") == key and a.get("kind") == "checking"]
             payees = [p for p in w.store.all(payees_kind) if p.get("site") == key]
             label = "Vendor" if payees_kind == "vendor" else "Payee"
             body = w.tmpl(PAYFORM, title="Pay a vendor" if label == "Vendor" else "Pay a bill", accts=accts, payees=payees,
@@ -305,7 +327,8 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
             t = w.store.get("transaction", tx_id)
             if not t:
                 return HTMLResponse("Not found", 404)
-            return s.html("Dispute", w.tmpl(DISPUTE, t=t, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=None), request)
+            existing = next((d for d in w.store.all("dispute") if d.get("transaction") == tx_id), None)
+            return s.html("Dispute", w.tmpl(DISPUTE, t=t, existing=existing, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=None), request)
 
         @s.app.post("/dispute/{tx_id}", response_class=HTMLResponse)
         def dsp_post(tx_id: str, request: Request, reason: str = Form(...), amount: str = Form(""), details: str = Form(""), evidence: str = Form("")):
@@ -315,8 +338,9 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
                 d = dispute(w, "web", key, tx_id, reason, details, amount or None, [evidence])
             except (MoneyError, ArithmeticError, ValueError) as e:
                 t = w.store.get("transaction", tx_id) or {}
+                existing = next((x for x in w.store.all("dispute") if x.get("transaction") == tx_id), None)
                 msg = str(e) if isinstance(e, MoneyError) else "Enter a valid amount."
-                body = w.tmpl(DISPUTE, t=t, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=msg)
+                body = w.tmpl(DISPUTE, t=t, existing=existing, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=msg)
                 return HTMLResponse(s.page("Dispute", body, user=s.user(request)), 400)
             text = f"We received your dispute for {fmt(d['amount'])} at {d['merchant']}. We'll update you within 10 business days."
             return s.html("Dispute submitted", w.tmpl(DONE, heading="Dispute submitted", text=text, conf=d["confirmation"]), request)
@@ -401,6 +425,10 @@ class ReceiptIn(BaseModel):
     memo: str = ""
 
 
+class LimitIn(BaseModel):
+    new_limit: str
+
+
 def _api(w: World, s: Site) -> None:
     key = s.key
 
@@ -459,6 +487,33 @@ def _api(w: World, s: Site) -> None:
             try:
                 return attach_receipt(w, "api", body.transaction, body.message, body.memo)
             except MoneyError as e:
+                return err(e)
+
+        @s.app.post("/api/v1/cards/{card_id}/lock")
+        def api_card_lock(card_id: str, authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            try:
+                return card_action(w, "api", card_id, "lock")
+            except MoneyError as e:
+                return err(e)
+
+        @s.app.post("/api/v1/cards/{card_id}/replace")
+        def api_card_replace(card_id: str, authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            try:
+                return card_action(w, "api", card_id, "replace")
+            except MoneyError as e:
+                return err(e)
+
+        @s.app.post("/api/v1/cards/{card_id}/limit")
+        def api_card_limit(card_id: str, body: LimitIn, authorization: str | None = Header(None)):
+            if (r := auth(authorization)):
+                return r
+            try:
+                return raise_limit(w, "api", card_id, body.new_limit)
+            except (MoneyError, ArithmeticError, ValueError) as e:
                 return err(e)
 
 

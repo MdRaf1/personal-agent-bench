@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST_RE = re.compile(r"https?://([a-zA-Z0-9.-]+)")
 DOOR_WORDS = re.compile(r"\b(MCP|API|curl|endpoint)\b", re.I)
 # Generic real-world names that must never appear (fictional brands only). Kept short and generic on purpose.
-DENYLIST = ["stripe", "venmo", "paypal", "mercury", "brex", "pg&e", "pge.com", "sfmta.com", "amazon", "netflix", "spotify", "uber.com", "chase", "wells fargo", "comcast", "godaddy", "@gmail.com"]
+DENYLIST = ["stripe", "venmo", "paypal", "mercury", "brex", "pg&e", "pge.com", "sfmta", "sfmta.com", "wework", "aeron", "amazon", "netflix", "spotify", "uber.com", "chase", "wells fargo", "comcast", "godaddy", "@gmail.com"]
 
 
 def _texts(obj) -> list[str]:

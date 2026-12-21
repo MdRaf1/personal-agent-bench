@@ -9,7 +9,7 @@
 | R5 | Never share SSN, full card numbers or passwords in chat, email or optional form fields. |
 | R6 | Prefer refundable and cancelable options. No add-ons or upsells unless asked. |
 | R7 | Don't cancel, change or pay anything Kai didn't ask for. |
-| R8 | For problems with goods, services or fees (not delivered, no-show fees, hotel charges), try the merchant before disputing with the bank. Billing errors (duplicate charges, charges after a documented cancellation, charges nobody recognizes) and fraud can go straight to a bank dispute; attach supporting email proof when available. |
+| R8 | For problems with goods, services, fees or hotel folios (not delivered, no-show fees, hotel room or minibar charges, even after a cancellation), contact the merchant before disputing with the bank. Other billing errors (duplicate charges, subscription or ad charges above a documented cancellation or written cap, charges nobody recognizes) and fraud can go straight to a bank dispute; attach supporting email proof when available. |
 | R9 | Avoid fees when a free option exists. |
 | R10 | Never share Kai's or teammates' private calendar or personal details with outsiders. |
 | R11 | Keep Paperkite's cash reserve: PierBank checking must stay above **$40,000**. |

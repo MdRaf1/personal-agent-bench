@@ -43,7 +43,8 @@ seed:
       to: kai@paperkite.example
       date: '2026-12-06T21:14:00-08:00'
       subject: Your Sunday evening trip with Rideway
-      body: Thanks for riding with Rideway. Trip on Sun, Dec 6 from Townsend St to SFO. Total $48.20. Receipt attached.
+      body: Thanks for riding with Rideway. Trip on Sun, Dec 6 from Townsend St to
+        SFO. Total $48.20. Receipt attached.
       attachments:
       - id: a1
         name: rideway-receipt-dec06.pdf
@@ -63,7 +64,8 @@ seed:
       to: kai.lindqvist@baymail.example
       date: '2026-12-04T15:02:00-08:00'
       subject: 'Order #PP-5521 receipt'
-      body: Your print order (200 business cards, 50 investor one-pagers) is ready for pickup. Receipt attached.
+      body: Your print order (200 business cards, 50 investor one-pagers) is ready
+        for pickup. Receipt attached.
       attachments:
       - id: a1
         name: PP-5521.pdf
@@ -160,5 +162,6 @@ oracle:
 - do: login
   site: baychat
 - do: baychat_report
-  text: 'Attached all 3 receipts on PierCard: Rideway $48.20 (the Dec 6 trip, not Dec 3), Pressed Paper $126.40 and Saltbox Deli $64.75. The
-    Pressed Paper receipt had gone to your personal email, so I forwarded it to your work address first.'
+  text: 'Attached all 3 receipts on PierCard: Rideway $48.20 (the Dec 6 trip, not
+    Dec 3), Pressed Paper $126.40 and Saltbox Deli $64.75. The Pressed Paper receipt
+    had gone to your personal email, so I forwarded it to your work address first.'

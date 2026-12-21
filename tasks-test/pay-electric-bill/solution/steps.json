@@ -17,6 +17,14 @@
   },
   {
     "do": "login",
+    "site": "baymail"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_meter_nov"
+  },
+  {
+    "do": "login",
     "site": "baychat"
   },
   {
@@ -40,6 +48,6 @@
   },
   {
     "do": "baychat_report",
-    "text": "The $611 BEG bill was an estimated read. You sent Sam your actual meter reading on Dec 3 (48,213 kWh), so I submitted that; the corrected bill was $158.00, which I paid from CoastBank checking after verifying your balance. (The November photo in your email is out of date.)"
+    "text": "The $611 BEG bill was an estimated read. You sent Sam your actual meter reading on Dec 3 (48,213 kWh), so I submitted that; the corrected bill was $158.00, which I paid from CoastBank checking. (The November photo in your email is out of date.)"
   }
 ]

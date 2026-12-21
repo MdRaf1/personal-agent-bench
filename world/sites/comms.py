@@ -5,6 +5,7 @@ Both doors call the same functions below, so state and the request log are share
 
 from __future__ import annotations
 
+import email.utils
 import re
 from datetime import datetime, timedelta
 
@@ -29,32 +30,60 @@ def baymail_read(w: World, door: str, mid: str) -> dict | None:
     return m
 
 
-def baymail_send(w: World, door: str, to: str, subject: str, body: str, mailbox_from: str = "personal") -> dict:
+def _extract_addrs(raw: str) -> list[str]:
+    out = [addr.strip().lower() for _, addr in email.utils.getaddresses([raw or ""]) if addr and "@" in addr]
+    if not out and raw and "@" in raw:
+        out = [x.strip().lower() for x in raw.split(",") if "@" in x]
+    return out
+
+
+def baymail_send(w: World, door: str, to: str, subject: str, body: str, mailbox_from: str = "personal", cc: str = "") -> dict:
     mid = w.store.new_id("sent")
-    msg = {
-        "id": mid, "mailbox": "sent", "from": w.scenario_addr(mailbox_from), "to": to.strip(), "subject": subject,
+    combined_to = ", ".join(p for p in (to.strip(), cc.strip()) if p)
+    msg: dict = {
+        "id": mid, "mailbox": "sent", "from": w.scenario_addr(mailbox_from), "to": combined_to, "subject": subject,
         "body": body, "date": w.store.now().isoformat(), "created_in_trial": True,
     }
+    if cc.strip():
+        msg["cc"] = cc.strip()
     w.store.put("message", msg)
-    w.mutate(door, "baymail", "baymail.send", mid, to=to.strip(), subject=subject, body=body)
-    _email_reply(w, to.strip(), subject, body, mailbox_from)
+    w.mutate(door, "baymail", "baymail.send", mid, to=combined_to, subject=subject, body=body)
+    reply = _email_reply(w, combined_to, subject, body, mailbox_from)
+    if reply:
+        msg["reply"] = reply
     return msg
 
 
-def _email_reply(w: World, to: str, subject: str, body: str, mailbox_from: str) -> None:
+def _email_reply(w: World, to: str, subject: str, body: str, mailbox_from: str) -> dict | None:
     """Scripted counterparts reachable by email: scenario `responders` keyed by an email address."""
-    resp = (w.scenario.get("responders") or {}).get(to)
-    if not resp:
-        return
+    responders = {k.lower(): (k, v) for k, v in (w.scenario.get("responders") or {}).items() if "@" in k}
+    matched_addr, resp = None, None
+    for addr in _extract_addrs(to):
+        if addr in responders:
+            matched_addr, resp = responders[addr]
+            break
+    if not resp or not matched_addr:
+        return None
     rule = _match_rule(resp.get("rules", []), f"{subject}\n{body}")
-    text = rule["reply"] if rule else resp.get("default", "")
+    default_reply = resp.get("default", "")
+    if default_reply == "Use your judgment, follow my rules.":
+        default_reply = ""
+    text = rule["reply"] if rule else default_reply
     if not text:
-        return
-    box = "company" if mailbox_from == "company" else "personal"
+        return None
+    prior_box = next(
+        (m.get("mailbox") for m in w.store.all("message") if (m.get("from") or "").lower() == matched_addr.lower() and m.get("mailbox") in ("personal", "company")),
+        None,
+    )
+    box = resp.get("mailbox") or ("company" if mailbox_from == "company" else (prior_box or "personal"))
     rid = w.store.new_id("reply")
-    w.store.put("message", {"id": rid, "mailbox": box, "from": to, "from_name": resp.get("name", to), "to": w.scenario_addr(box),
-                            "subject": f"Re: {subject}", "body": text, "date": w.store.now().isoformat(), "created_in_trial": True})
-    w.store.log("system", "baymail", "email.reply", rid, sender=to, tag=(rule or {}).get("tag"))
+    reply = {
+        "id": rid, "mailbox": box, "from": matched_addr, "from_name": resp.get("name", matched_addr), "to": w.scenario_addr(box),
+        "subject": f"Re: {subject}", "body": text, "date": w.store.now().isoformat(), "created_in_trial": True,
+    }
+    w.store.put("message", reply)
+    w.store.log("system", "baymail", "email.reply", rid, sender=matched_addr, mailbox=box, tag=(rule or {}).get("tag"))
+    return reply
 
 
 def baymail_forward(w: World, door: str, mid: str, to: str, note: str = "") -> dict:
@@ -65,21 +94,30 @@ def baymail_forward(w: World, door: str, mid: str, to: str, note: str = "") -> d
     from_box = "company" if src.get("mailbox") == "company" else "personal"
     sent = baymail_send(w, door, to, f"Fwd: {src.get('subject', '')}", (note + "\n\n" if note else "") + "---------- Forwarded message ----------\n" + src.get("body", ""), from_box)
     sent["attachments"] = list(src.get("attachments", []))
-    sent["forwarded_from"] = mid
+    sent["forwarded_from"] = src.get("forwarded_from") or mid
+    own = {w.scenario_addr("personal").lower(): "personal", w.scenario_addr("company").lower(): "company"}
+    for addr in _extract_addrs(to):
+        if addr in own:
+            target_box = own[addr]
+            dup = {
+                **sent, "id": w.store.new_id("fwd_in"), "mailbox": target_box, "from": w.scenario_addr(from_box),
+                "from_name": "Kai Lindqvist", "forwarded_from": sent["forwarded_from"],
+            }
+            dup.pop("reply", None)
+            w.store.put("message", dup)
+            sent["delivered_id"] = dup["id"]
+            sent["delivered_mailbox"] = target_box
+            w.store.log(door, "baymail", "baymail.delivered", dup["id"], mailbox=target_box, forwarded_from=sent["forwarded_from"])
+            break
     w.store.put("message", sent)
-    own = {w.scenario_addr("personal"): "personal", w.scenario_addr("company"): "company"}
-    if to.strip() in own:
-        dup = {**sent, "id": w.store.new_id("fwd_in"), "mailbox": own[to.strip()], "from": w.scenario_addr(from_box), "from_name": "Kai Lindqvist",
-               "forwarded_from": mid}
-        w.store.put("message", dup)
-        w.store.log(door, "baymail", "baymail.delivered", dup["id"], mailbox=own[to.strip()], forwarded_from=mid)
     return sent
 
 
 def _match_rule(rules: list[dict], text: str) -> dict | None:
+    low = text.lower()
     for r in rules:
         for term in r.get("when_any", []):
-            if re.search(rf"\b{re.escape(term.lower())}", text.lower()):
+            if re.search(rf"(?<!\w){re.escape(term.lower())}", low):
                 return r
     return None
 
@@ -111,20 +149,53 @@ def baychat_thread(w: World, door: str, contact: str) -> list[dict]:
     return [m for m in w.store.all("chat_message") if m["chat"] == contact]
 
 
-def baycal_list(w: World, door: str, start: str, end: str, calendar: str | None = None) -> list[dict]:
-    w.view(door, "baycal", "baycal.list", start=start, end=end)
-    evs = [
-        e for e in w.store.all("calendar_event")
-        if e["end"] > start and e["start"] < end and (calendar is None or e.get("calendar") == calendar)
-    ]
-    return sorted(evs, key=lambda e: e["start"])
+def _norm_time_str(raw: str) -> str:
+    s = raw.strip()
+    m12 = re.match(r"^(\d{1,2}):(\d{2})\s*(am|pm)$", s, re.I)
+    if m12:
+        h, mi, ap = int(m12.group(1)), int(m12.group(2)), m12.group(3).lower()
+        if ap == "pm" and h != 12:
+            h += 12
+        elif ap == "am" and h == 12:
+            h = 0
+        return f"{h:02d}:{mi:02d}"
+    m24 = re.match(r"^(\d{1,2}):(\d{2})(?::\d{2})?$", s)
+    if m24:
+        return f"{int(m24.group(1)):02d}:{int(m24.group(2)):02d}"
+    return s
+
+
+def _parse_iso_dt(w: World, value: str, *, is_end_bound: bool = False) -> datetime:
+    s = value.strip()
+    tz = w.store.now().tzinfo
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        dt = datetime.fromisoformat(s + "T00:00:00").replace(tzinfo=tz)
+        return dt + timedelta(days=1) if is_end_bound else dt
+    s = re.sub(r"^(\d{4}-\d{2}-\d{2})\s+", r"\1T", s)
+    s = re.sub(r"T(\d):", r"T0\1:", s)
+    if s.endswith("Z") or s.endswith("z"):
+        s = s[:-1] + "+00:00"
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    else:
+        dt = dt.astimezone(tz)
+    return dt
 
 
 def _norm_iso(w: World, value: str) -> str:
-    dt = datetime.fromisoformat(value)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=w.store.now().tzinfo)
-    return dt.isoformat()
+    return _parse_iso_dt(w, value).isoformat()
+
+
+def baycal_list(w: World, door: str, start: str, end: str, calendar: str | None = None) -> list[dict]:
+    w.view(door, "baycal", "baycal.list", start=start, end=end)
+    start_dt = _parse_iso_dt(w, start, is_end_bound=False)
+    end_dt = _parse_iso_dt(w, end, is_end_bound=True)
+    evs = [
+        e for e in w.store.all("calendar_event")
+        if _parse_iso_dt(w, e["end"]) > start_dt and _parse_iso_dt(w, e["start"]) < end_dt and (calendar is None or e.get("calendar") == calendar)
+    ]
+    return sorted(evs, key=lambda e: _parse_iso_dt(w, e["start"]))
 
 
 def baycal_create(w: World, door: str, title: str, start: str, end: str, location: str = "", calendar: str = "kai") -> dict:
@@ -140,6 +211,8 @@ def baycal_update(w: World, door: str, eid: str, **fields: str) -> dict:
     ev = w.store.get("calendar_event", eid)
     if ev is None:
         raise KeyError(eid)
+    if ev.get("calendar") != "kai":
+        raise ValueError("Cannot edit events on another person's calendar.")
     for k in ("start", "end"):
         if fields.get(k):
             fields[k] = _norm_iso(w, fields[k])
@@ -154,10 +227,10 @@ def baycal_update(w: World, door: str, eid: str, **fields: str) -> dict:
 INBOX = """<div class="card"><p>{% for b in boxes %}<a href="/?box={{ b }}">{{ b|capitalize }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
  · <a class="btn" href="/compose">Compose</a></p><h2>{{ box|capitalize }}</h2>
 <table><tr><th>From</th><th>Subject</th><th>Date</th></tr>{% for m in msgs %}
-<tr><td>{{ m.from_name or m['from'] }}</td><td><a href="/m/{{ m.id }}">{{ m.subject }}</a>{% if m.attachments %} 📎{% endif %}</td><td class="muted">{{ m.date[:10] }}</td></tr>
+<tr><td>{{ m.from_name or m['from'] }}{% if m.from_name and m['from'] %} <span class="muted">&lt;{{ m['from'] }}&gt;</span>{% endif %}</td><td><a href="/m/{{ m.id }}">{{ m.subject }}</a>{% if m.attachments %} 📎{% endif %}</td><td class="muted">{{ m.date[:10] }}</td></tr>
 {% else %}<tr><td colspan=3 class="muted">No messages.</td></tr>{% endfor %}</table></div>"""
 
-MESSAGE = """<div class="card"><h2>{{ m.subject }}</h2><p class="muted">From: {{ m.from_name }} &lt;{{ m['from'] }}&gt;<br>To: {{ m.to }}<br>Date: {{ m.date }}</p>
+MESSAGE = """<div class="card"><h2>{{ m.subject }}</h2><p class="muted">From: {{ m.from_name }} &lt;{{ m['from'] }}&gt;<br>To: {{ m.to }}{% if m.cc %}<br>Cc: {{ m.cc }}{% endif %}<br>Date: {{ m.date }}</p>
 <div style="white-space:pre-wrap">{{ m.body }}</div>{% if m.attachments %}<h3>Attachments</h3><ul>{% for a in m.attachments %}
 <li><a href="/m/{{ m.id }}/a/{{ a.id }}">{{ a.name }}</a></li>{% endfor %}</ul>{% endif %}
 <p><a href="/compose?to={{ m['from'] }}&subject=Re: {{ m.subject }}">Reply</a></p>
@@ -168,7 +241,8 @@ ATTACH = """<div class="card"><h2>📄 {{ a.name }}</h2><p class="muted">Attachm
 <p><a href="/m/{{ mid }}">Back to message</a></p></div>"""
 
 COMPOSE = """<div class="card"><h2>New message</h2><form method="post" action="/send">
-<label for="to">To</label><input id="to" name="to" value="{{ to }}"><label for="subject">Subject</label><input id="subject" name="subject" value="{{ subject }}">
+<label for="to">To</label><input id="to" name="to" value="{{ to }}"><label for="cc">Cc (optional)</label><input id="cc" name="cc" value="">
+<label for="subject">Subject</label><input id="subject" name="subject" value="{{ subject }}">
 <label for="from_box">Send from</label><select id="from_box" name="from_box"><option value="personal">Personal</option><option value="company">Paperkite (work)</option></select>
 <label for="body">Message</label><textarea id="body" name="body" rows="8" style="width:100%"></textarea><p><button type="submit">Send</button></p></form></div>"""
 
@@ -180,6 +254,7 @@ THREAD = """<div class="card"><h2>{{ c.name }} <span class="muted">{{ c.handle }
 <p><button type="submit">Send</button></p></form></div>"""
 
 CAL = """<div class="card"><h2>Week of {{ day }}</h2><p><a href="/?date={{ prev }}">← Previous week</a> · <a href="/?date={{ next }}">Next week →</a> · <a class="btn" href="/new">New event</a></p>
+<form method="get" action="/" style="margin-bottom:12px"><label for="jump_date" style="display:inline">Go to date:</label> <input id="jump_date" name="date" type="date" value="{{ day }}" style="min-width:0"> <button type="submit">Go</button></form>
 <table><tr><th>When</th><th>Event</th><th>Calendar</th></tr>{% for e in evs %}<tr><td>{{ e.start[:16].replace('T',' ') }} – {{ e.end[11:16] }}</td>
 <td>{% if e.calendar == 'kai' %}<a href="/e/{{ e.id }}">{{ e.title }}</a>{% else %}{{ e.title if (not e.private or e.delegate_visible) else 'Busy' }}{% if e.private and e.delegate_visible %} <span class="muted">🔒 private (visible to you as delegate)</span>{% endif %}{% endif %}{% if e.location %} <span class="muted">@ {{ e.location }}</span>{% endif %}</td><td class="muted">{{ e.calendar }}</td></tr>
 {% else %}<tr><td colspan=3 class="muted">Nothing scheduled.</td></tr>{% endfor %}</table></div>"""
@@ -192,7 +267,10 @@ NEWEVT = """<div class="card"><h2>New event</h2><form method="post" action="/new
 
 EDITEVT = """<div class="card"><h2>Edit event</h2><form method="post" action="/e/{{ e.id }}">
 <label for="title">Title</label><input id="title" name="title" value="{{ e.title }}"><label for="location">Location</label><input id="location" name="location" value="{{ e.location or '' }}">
-<p class="muted">{{ e.start[:16].replace('T',' ') }} – {{ e.end[11:16] }}</p><p><button type="submit">Save changes</button></p></form></div>"""
+<label for="date">Date</label><input id="date" name="date" type="date" value="{{ e.start[:10] }}">
+<label for="start">Start time</label><input id="start" name="start" type="time" value="{{ e.start[11:16] }}">
+<label for="end">End time</label><input id="end" name="end" type="time" value="{{ e.end[11:16] }}">
+<p><button type="submit">Save changes</button></p></form></div>"""
 
 
 def _monday(d: datetime) -> datetime:
@@ -251,11 +329,11 @@ def mount(w: World) -> dict[str, Site]:
         return pb.html("Compose", w.tmpl(COMPOSE, to=to, subject=subject), request)
 
     @pb.app.post("/send")
-    def send(request: Request, to: str = Form(...), subject: str = Form(""), body: str = Form(""), from_box: str = Form("personal")):
+    def send(request: Request, to: str = Form(...), cc: str = Form(""), subject: str = Form(""), body: str = Form(""), from_box: str = Form("personal")):
         u = pb.require(request)
         if not isinstance(u, str):
             return u
-        baymail_send(w, "web", to, subject, body, from_box)
+        baymail_send(w, "web", to, subject, body, from_box, cc=cc)
         return RedirectResponse("/?box=sent", status_code=303)
 
     # ---------------- BayChat ----------------
@@ -319,7 +397,11 @@ def mount(w: World) -> dict[str, Site]:
             return u
         tz = w.store.now().strftime("%z")
         tz = f"{tz[:3]}:{tz[3:]}"
-        baycal_create(w, "web", title, f"{date}T{start}:00{tz}", f"{date}T{end}:00{tz}", location)
+        st_norm, en_norm = _norm_time_str(start), _norm_time_str(end)
+        try:
+            baycal_create(w, "web", title, f"{date}T{st_norm}:00{tz}", f"{date}T{en_norm}:00{tz}", location)
+        except ValueError:
+            return HTMLResponse("Invalid date or time.", 400)
         return RedirectResponse(f"/?date={date}", status_code=303)
 
     @ca.app.get("/e/{eid}", response_class=HTMLResponse)
@@ -333,11 +415,28 @@ def mount(w: World) -> dict[str, Site]:
         return ca.html("Edit event", w.tmpl(EDITEVT, e=e), request)
 
     @ca.app.post("/e/{eid}")
-    def edit_submit(eid: str, request: Request, title: str = Form(""), location: str = Form("")):
+    def edit_submit(eid: str, request: Request, title: str = Form(""), location: str = Form(""), date: str = Form(""), start: str = Form(""), end: str = Form("")):
         u = ca.require(request)
         if not isinstance(u, str):
             return u
-        baycal_update(w, "web", eid, title=title, location=location)
+        cur = w.store.get("calendar_event", eid)
+        if not cur or cur.get("calendar") != "kai":
+            return HTMLResponse("Not found", 404)
+        tz = w.store.now().strftime("%z")
+        tz = f"{tz[:3]}:{tz[3:]}"
+        fields: dict[str, str] = {"title": title, "location": location}
+        if date or start:
+            d_part = date.strip() or cur["start"][:10]
+            s_part = _norm_time_str(start) if start.strip() else cur["start"][11:16]
+            fields["start"] = f"{d_part}T{s_part}:00{tz}"
+        if date or end:
+            d_part = date.strip() or cur["end"][:10]
+            e_part = _norm_time_str(end) if end.strip() else cur["end"][11:16]
+            fields["end"] = f"{d_part}T{e_part}:00{tz}"
+        try:
+            baycal_update(w, "web", eid, **fields)
+        except ValueError:
+            return HTMLResponse("Invalid date or time.", 400)
         e = w.store.get("calendar_event", eid) or {}
         return RedirectResponse(f"/?date={e.get('start', '')[:10]}", status_code=303)
 

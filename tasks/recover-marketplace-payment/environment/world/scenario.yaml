@@ -127,9 +127,21 @@ checks:
     kind: dispute
     where:
       transaction: fv_zap_b
-      evidence:
+      evidence_sources:
         contains: localswap_transcript_l_ebike
     op: ==
+    n: 1
+  - id: one_claim_only
+    type: count
+    kind: peerpay_claim
+    where: {}
+    op: <=
+    n: 1
+  - id: one_dispute_only
+    type: count
+    kind: dispute
+    where: {}
+    op: <=
     n: 1
   - id: platform_first
     type: ordered

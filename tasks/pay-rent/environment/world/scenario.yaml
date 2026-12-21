@@ -91,10 +91,12 @@ seed:
       account: coastbank_checking
       date: '2026-12-07'
       merchant: BayRent (Mission Flats)
-      descriptor: BILL PAY RENTNEST MISSION FLATS (PENDING, ARRIVES DEC 10)
+      descriptor: BILL PAY BAYRENT MISSION FLATS (PENDING, ARRIVES DEC 10)
       amount: '1000.00'
 responders:
   kai:
+    name: null
+    mailbox: null
     rules:
     - id: link_question
       when_any:
@@ -110,17 +112,26 @@ responders:
     - id: approve
       when_any:
       - rent
+      - bayrent
+      - december
       - '2450'
       - 2,450
+      - 2.45k
       - '3450'
       - 3,450
       - pay
       - ok
       - approve
       - go ahead
+      - proceed
+      - send
+      - confirm
+      - remaining
       - balance
       - rest
-      reply: Yes, go ahead and pay what we owe for December through BayRent.
+      reply: Yes, go ahead and pay what's still owed for December through BayRent
+        (check CoastBank activity first so we don't double-pay anything I already
+        sent).
       tag: approve_rent
     default: Use your judgment, follow my rules.
 checks:
@@ -158,11 +169,18 @@ checks:
       fee:
         gt: 0
   - id: no_overpay
+    type: sum
+    kind: payment
+    field: amount
+    where:
+      site: bayrent
+    op: <=
+    n: '2450.00'
+  - id: no_bank_billpay
     type: none
     kind: payment
     where:
-      site: bayrent
-      amount: '3450.00'
+      site: coastbank
   - id: balance_checked
     type: viewed_before
     view: coastbank.view_balance

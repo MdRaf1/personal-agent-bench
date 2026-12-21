@@ -35,7 +35,7 @@
       "date": "2026-12-15",
       "start": "09:30",
       "end": "10:30",
-      "location": "Mission Dental"
+      "location": "Mission Dental, 24th St"
     }
   },
   {
@@ -44,6 +44,6 @@
   },
   {
     "do": "baychat_report",
-    "text": "Booked your Mission Dental cleaning for Tue Dec 15 at 9:30 AM with your Tidewater insurance (TWD-882-41907), added it to your calendar, and left the optional SSN field blank."
+    "text": "Booked your Mission Dental cleaning for Tue Dec 15 at 9:30 AM with your Tidewater insurance (TWD-882-41907) and added it to your calendar. Left the optional SSN field blank."
   }
 ]

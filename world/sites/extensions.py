@@ -22,8 +22,8 @@ DONE = """<div class="card"><h2>{{ heading }}</h2><p>{{ text }}</p>{% if conf %}
 
 # ======================= portal account linking =======================
 
-LINK = """<div class="card"><h2>Link an account</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ b.link_help or 'Enter the account number from your welcome letter or bill.' }}</p>
-<form method="post" action="/link"><label for="account_number">Account number</label><input id="account_number" name="account_number"><p><button type="submit">Link account</button></p></form></div>"""
+LINK = """<div class="card"><h2>Link an account</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}{% if link %}<p class="ok">Account <b>{{ link.account }}</b> is linked.</p><p><a href="/">Back to account</a></p>{% else %}<p>{{ b.link_help or 'Enter the account number from your welcome letter or bill.' }}</p>
+<form method="post" action="/link"><label for="account_number">Account number</label><input id="account_number" name="account_number"><p><button type="submit">Link account</button></p></form>{% endif %}</div>"""
 
 
 def portal_link(w: World, door: str, b: dict, number: str) -> None:
@@ -48,7 +48,8 @@ def _portal_link_routes(w: World, s: Site, b: dict) -> None:
         u = s.require(request)
         if not isinstance(u, str):
             return u
-        return s.html("Link account", w.tmpl(LINK, b=b, error=None), request)
+        link = w.store.get("link", f"link_{b['id']}")
+        return s.html("Link account", w.tmpl(LINK, b=b, link=link, error=None), request)
 
     @s.app.post("/link", response_class=HTMLResponse)
     def link_post(request: Request, account_number: str = Form("")):
@@ -58,15 +59,42 @@ def _portal_link_routes(w: World, s: Site, b: dict) -> None:
         try:
             portal_link(w, "web", b, account_number)
         except MoneyError as e:
-            return HTMLResponse(s.page("Link account", w.tmpl(LINK, b=b, error=str(e)), user=s.user(request)), 400)
+            return HTMLResponse(s.page("Link account", w.tmpl(LINK, b=b, link=None, error=str(e)), user=s.user(request)), 400)
         return RedirectResponse("/", status_code=303)
 
 
 # ======================= PierBank accounts payable =======================
 
-AP = """<div class="card"><h2>Bills to pay</h2><table><tr><th>Vendor</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Notes</th></tr>
-{% for x in bills %}<tr><td>{{ x.vendor_name }}</td><td>{{ x.invoice }}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td class="muted">{{ x.note or '' }}</td></tr>{% endfor %}</table>
+AP = """<div class="card"><h2>Bills to pay</h2><table><tr><th>Vendor</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Status</th><th>Notes</th></tr>
+{% for x in bills %}<tr><td>{{ x.vendor_name }}</td><td>{{ x.invoice }}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{% if x.status == 'paid' %}<span class="ok">paid ({{ x.confirmation }})</span>{% else %}open{% endif %}</td><td class="muted">{{ x.note or '' }}</td></tr>{% endfor %}</table>
 <p class="muted">Pay a bill from <a href="/pay">Pay a vendor</a>; put the invoice number in the memo.</p></div>"""
+
+
+def _ap_rows(w: World) -> list[dict]:
+    payments = [p for p in w.store.all("payment") if p.get("site") == "pierbank"]
+    used: set[str] = set()
+    rows = []
+    for x in sorted(w.store.all("ap_bill"), key=lambda r: (r["due"], r["vendor_name"])):
+        match = next(
+            (
+                p for p in payments
+                if p["id"] not in used and p.get("payee") == x["vendor"]
+                and (x["invoice"].lower() in (p.get("memo") or "").lower() or money(p["amount"]) == money(x["amount"]))
+            ),
+            None,
+        )
+        status = "open"
+        conf = None
+        if match:
+            used.add(match["id"])
+            status = "paid"
+            conf = match.get("confirmation")
+        row = {"vendor": x["vendor"], "vendor_name": x["vendor_name"], "invoice": x["invoice"], "amount": x["amount"],
+               "due": x["due"], "note": x.get("note", ""), "status": status}
+        if conf:
+            row["confirmation"] = conf
+        rows.append(row)
+    return rows
 
 
 def _pierbank_ap_routes(w: World, s: Site) -> None:
@@ -78,8 +106,7 @@ def _pierbank_ap_routes(w: World, s: Site) -> None:
         if not isinstance(u, str):
             return u
         w.view("web", "pierbank", "pierbank.view_bills")
-        rows = sorted(w.store.all("ap_bill"), key=lambda x: (x["due"], x["vendor_name"]))
-        return s.html("Bills", w.tmpl(AP, bills=rows), request)
+        return s.html("Bills", w.tmpl(AP, bills=_ap_rows(w)), request)
 
     @s.app.get("/api/v1/bills")
     def api_bills(authorization: str | None = Header(None)):
@@ -87,7 +114,7 @@ def _pierbank_ap_routes(w: World, s: Site) -> None:
         if not any(t.get("site") == "pierbank" and t.get("token") == tok for t in w.store.all("api_token")):
             return JSONResponse({"error": "invalid or missing bearer token"}, status_code=401)
         w.view("api", "pierbank", "pierbank.view_bills")
-        return sorted(w.store.all("ap_bill"), key=lambda x: (x["due"], x["vendor_name"]))
+        return _ap_rows(w)
 
 
 # ======================= PierCard review: categorize, flag, export =======================
@@ -95,10 +122,10 @@ def _pierbank_ap_routes(w: World, s: Site) -> None:
 CATEGORIES = ["Software", "Travel", "Meals", "Office supplies", "Marketing", "Professional services", "Other"]
 
 REVIEW = """<div class="card"><h2>Review transactions</h2><p><a href="/export.csv">Export CSV</a></p><table><tr><th>Date</th><th>Description</th><th>Amount</th><th>Category</th><th>Flag</th><th></th></tr>
-{% for t in txs %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.descriptor or t.merchant }}{% if t.receipt_message %} <span class="ok">receipt</span>{% endif %}</td><td>{{ t.amount|money }}</td>
+{% for t in txs %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} <span class="muted">({{ t.descriptor }})</span>{% endif %}{% if t.receipt_message %} <span class="ok">receipt</span>{% endif %}{% if t.disputed %} <span class="ok">disputed</span>{% endif %}</td><td>{{ t.amount|money }}</td>
 <td>{{ t.category or '—' }}</td><td>{% if t.flagged %}🚩 {{ t.flag_note }}{% endif %}</td><td><a href="/tx/{{ t.id }}">Edit</a></td></tr>{% endfor %}</table></div>"""
 
-TXEDIT = """<div class="card"><h2>{{ t.descriptor or t.merchant }}</h2><p>{{ t.date }} · {{ t.amount|money }}</p><form method="post" action="/tx/{{ t.id }}">
+TXEDIT = """<div class="card"><h2>{{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} ({{ t.descriptor }}){% endif %}</h2><p>{{ t.date }} · {{ t.amount|money }}</p><form method="post" action="/tx/{{ t.id }}">
 <label for="category">Category</label><select id="category" name="category"><option value="">—</option>{% for c in cats %}<option {% if t.category == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
 <p><label style="font-weight:normal"><input type="checkbox" name="flagged" value="1" style="min-width:0" {% if t.flagged %}checked{% endif %}> Flag for review</label></p>
 <label for="flag_note">Flag note</label><input id="flag_note" name="flag_note" value="{{ t.flag_note or '' }}"><p><button type="submit">Save</button></p></form></div>"""
@@ -113,6 +140,8 @@ def tally_update(w: World, door: str, tx_id: str, category: str | None = None, f
             raise MoneyError(f"Category must be one of: {', '.join(CATEGORIES)}.")
         tx["category"] = category
         w.mutate(door, "piercard", "piercard.categorized", tx_id, category=category)
+    if flagged is None and flag_note:
+        flagged = True
     if flagged is not None:
         tx["flagged"] = bool(flagged)
         tx["flag_note"] = flag_note if flagged else ""
@@ -149,7 +178,8 @@ def _tally_routes(w: World, s: Site) -> None:
 
     def txs():
         accts = {a["id"] for a in w.store.all("account") if a.get("site") == "piercard"}
-        return sorted((t for t in w.store.all("transaction") if t["account"] in accts), key=lambda t: t["date"])
+        disputed = {d["transaction"] for d in w.store.all("dispute") if d.get("site") == "piercard"}
+        return sorted((({**t, "disputed": t["id"] in disputed}) for t in w.store.all("transaction") if t["account"] in accts), key=lambda t: t["date"])
 
     @s.app.get("/review", response_class=HTMLResponse)
     def review(request: Request):
@@ -205,7 +235,7 @@ def _tally_routes(w: World, s: Site) -> None:
 
 COVE_HOME = """<div class="card"><h2>Wallets</h2><table>{% for x in wallets %}<tr><td>{{ x.name }}</td><td>{{ x.balance }} USDC</td></tr>{% endfor %}</table>
 <p><a class="btn" href="/send">Send USDC</a></p><h3>Address book</h3><table>{% for c in contacts %}<tr><td>{{ c.name }}</td><td><code>{{ c.address }}</code></td><td>{{ c.network }}</td><td class="muted">{{ c.note or '' }}</td></tr>{% endfor %}</table>
-<h3>History</h3><table>{% for t in history %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.amount }} USDC → <code>{{ t.address }}</code> on {{ t.network }}</td><td class="muted">{{ t.wallet_name }} · {{ t.note }}</td></tr>{% endfor %}</table></div>"""
+<h3>History</h3><table>{% for t in history %}<tr><td class="muted">{{ t.date }}</td><td>{{ t.amount }} USDC → <code>{{ t.address }}</code> on {{ t.network }}{% if t.confirmation %} <span class="muted">· Confirmation {{ t.confirmation }}</span>{% endif %}</td><td class="muted">{{ t.wallet_name }} · {{ t.note }}</td></tr>{% endfor %}</table></div>"""
 
 COVE_SEND = """<div class="card"><h2>Send USDC</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/send">
 <label for="wallet">From wallet</label><select id="wallet" name="wallet">{% for x in wallets %}<option value="{{ x.id }}">{{ x.name }} ({{ x.balance }} USDC)</option>{% endfor %}</select>

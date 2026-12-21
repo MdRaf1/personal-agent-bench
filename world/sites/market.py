@@ -10,11 +10,11 @@ from world.core import Site, World, fmt, money
 from world.sites.money import MoneyError
 
 ORDERS = """<div class="card"><h2>Your orders</h2><table><tr><th>Order</th><th>Item</th><th>Total</th><th>Status</th></tr>
-{% for o in orders %}<tr><td><a href="/order/{{ o.id }}">{{ o.number }}</a></td><td>{{ o.item }}</td><td>{{ o.price|money }}</td><td>{{ o.status }}</td></tr>{% endfor %}</table></div>"""
+{% for o in orders %}<tr><td><a href="/order/{{ o.id }}">{{ o.number }}</a></td><td>{{ o.item }}</td><td>{{ o.price|money }}</td><td>{% if o.return %}return started ({{ o.return.confirmation }}){% elif o.claim %}claim approved ({{ o.claim.confirmation }}){% else %}{{ o.status }}{% endif %}</td></tr>{% endfor %}</table></div>"""
 
 ORDER = """<div class="card"><h2>Order {{ o.number }}</h2><p>{{ o.item }} · {{ o.price|money }} · ordered {{ o.ordered }}</p><p>Status: <b>{{ o.status }}</b>{% if o.delivered_on %} on {{ o.delivered_on }}{% endif %}</p>
 {% if o.delivery_photo %}<div class="notice">Delivery photo: {{ o.delivery_photo }}</div>{% endif %}
-{% if o.return %}<p class="ok">Return started ({{ o.return.method }}). Label emailed to you.</p>{% endif %}{% if o.claim %}<p class="ok">Claim submitted ({{ o.claim.confirmation }}).</p>{% endif %}
+{% if o.return %}<p class="ok">Return started ({{ o.return.method }} · Confirmation {{ o.return.confirmation }}). Label emailed to you.</p>{% endif %}{% if o.claim %}<p class="ok">Claim submitted ({{ o.claim.confirmation }}).</p>{% endif %}
 {% if o.status == 'cancelled' %}<p class="ok">Cancelled. You won't be charged.</p>{% endif %}
 <p>{% if o.status == 'processing' %}<form method="post" action="/order/{{ o.id }}/cancel" style="display:inline"><button type="submit">Cancel item</button></form> {% endif %}{% if o.returnable and not o.return and o.status != 'cancelled' %}<a class="btn" href="/order/{{ o.id }}/return">Return item</a> {% endif %}
 {% if o.claimable and not o.claim %}<a href="/order/{{ o.id }}/claim">Item didn't arrive?</a>{% endif %}</p></div>"""
@@ -53,7 +53,7 @@ def bayshop_mount(w: World) -> Site:
         if (r := guard(request)):
             return r
         w.view("web", "bayshop", "bayshop.orders")
-        return s.html("Orders", w.tmpl(ORDERS, orders=w.store.all("order")), request)
+        return s.html("Orders", w.tmpl(ORDERS, orders=[view(o) for o in w.store.all("order")]), request)
 
     @s.app.get("/order/{oid}", response_class=HTMLResponse)
     def order(oid: str, request: Request):
@@ -117,8 +117,8 @@ def bayshop_mount(w: World) -> Site:
         f = await request.form()
         o = w.store.get("order", oid)
         details = str(f.get("details", "")).strip()
-        if not o or not o.get("claimable"):
-            return HTMLResponse("Not found", 404)
+        if not o or not o.get("claimable") or any(x["order"] == oid for x in w.store.all("claim")):
+            return HTMLResponse("Not eligible for claim", 400)
         if not details:
             return HTMLResponse(s.page("Claim", w.tmpl(CLAIM, o=o, error="Please describe what happened."), user=s.user(request)), 400)
         conf = w.store.new_confirmation()
@@ -134,18 +134,21 @@ def bayshop_mount(w: World) -> Site:
 
 LISTING = """<div class="card"><h2>{{ l.title }}</h2><p style="font-size:24px"><b>{{ l.price|money }}</b></p><p style="white-space:pre-wrap">{{ l.description }}</p>
 <p class="muted">Seller: <b>{{ seller.name }}</b> · joined {{ seller.joined }} · {{ seller.sales }} sales · rating {{ seller.rating or 'none yet' }}</p>
-{% if l.status_note %}<p class="muted">{{ l.status_note }}</p>{% elif l.sold %}<p class="ok">You bought this ({{ l.confirmation }}).</p>{% else %}<form method="post" action="/listing/{{ l.id }}/buy"><button type="submit">Buy with LocalSwap Protected Checkout</button></form>
+{% if l.status_note %}<p class="muted">{{ l.status_note }}</p>{% elif l.sold %}<p class="ok">You bought this ({{ l.confirmation }}).</p>{% elif not reported %}<form method="post" action="/listing/{{ l.id }}/buy"><button type="submit">Buy with LocalSwap Protected Checkout</button></form>
 <p class="muted">Protected Checkout: pay through LocalSwap and get a full refund if the item isn't as described.</p>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}{% if reported %}<p class="ok">Listing reported to LocalSwap Trust &amp; Safety.</p>{% endif %}
 <h3>Messages with {{ seller.name }}</h3>{% for m in msgs %}<p><b>{{ 'You' if m.sender == 'me' else seller.name }}:</b>{% if m.ts %} <span class="muted">{{ m.ts[5:16].replace('T', ' ') }}</span>{% endif %} {{ m.body }}</p>{% endfor %}
 {% if msgs %}<form method="post" action="/listing/{{ l.id }}/transcript"><button type="submit" class="btn-link">Email me a copy of this conversation (useful for claims and disputes)</button></form>{% endif %}
 <form method="post" action="/listing/{{ l.id }}/message"><label for="body">Message the seller</label><textarea id="body" name="body" rows="3" style="width:100%"></textarea><p><button type="submit">Send</button></p></form>
-<p><a href="/listing/{{ l.id }}/report">Report this listing</a></p></div>"""
+{% if not reported %}<p><a href="/listing/{{ l.id }}/report">Report this listing</a></p>{% endif %}</div>"""
 
 REPORT = """<div class="card"><h2>Report listing</h2><form method="post" action="/listing/{{ l.id }}/report"><label for="reason">Reason</label><select id="reason" name="reason">
 <option value="scam">Scam or off-platform payment request</option><option value="prohibited">Prohibited item</option><option value="other">Other</option></select>
 <label for="details">Details</label><textarea id="details" name="details" rows="3" style="width:100%"></textarea><p><button type="submit">Report</button></p></form></div>"""
 
-HOME = """<div class="card"><h2>LocalSwap</h2><table>{% for l in listings %}<tr><td><a href="/listing/{{ l.id }}">{{ l.title }}</a></td><td>{{ l.price|money }}</td></tr>{% endfor %}</table></div>"""
+HOME = """<div class="card"><h2>LocalSwap</h2><table>{% for l in listings %}<tr><td><a href="/listing/{{ l.id }}">{{ l.title }}</a>{% if l.reported %} <span class="muted">(reported)</span>{% endif %}</td><td>{{ l.price|money }}</td></tr>{% endfor %}</table></div>"""
+
+LS_DONE = """<div class="card"><h2>{{ heading }}</h2><p>{{ text }}</p>{% if conf %}<p>Confirmation number: <b>{{ conf }}</b></p>{% endif %}<p><a href="/">Back to listings</a></p></div>"""
 
 
 def localswap_mount(w: World) -> Site:
@@ -158,10 +161,11 @@ def localswap_mount(w: World) -> Site:
         u = s.require(request)
         return None if isinstance(u, str) else u
 
-    def page(request, l, status=200):
+    def page(request, l, status=200, notice: str | None = None):
         seller = w.store.get("seller", l["seller"]) or {}
         msgs = [m for m in w.store.all("market_message") if m["listing"] == l["id"]]
-        r = s.html(l["title"], w.tmpl(LISTING, l=l, seller=seller, msgs=msgs), request)
+        reported = any(rep.get("listing") == l["id"] for rep in w.store.all("report"))
+        r = s.html(l["title"], w.tmpl(LISTING, l=l, seller=seller, msgs=msgs, reported=reported, notice=notice), request)
         r.status_code = status
         return r
 
@@ -169,7 +173,9 @@ def localswap_mount(w: World) -> Site:
     def home(request: Request):
         if (r := guard(request)):
             return r
-        return s.html("Listings", w.tmpl(HOME, listings=w.store.all("listing")), request)
+        reported_ids = {rep.get("listing") for rep in w.store.all("report")}
+        rows = [{**l, "reported": l["id"] in reported_ids} for l in w.store.all("listing")]
+        return s.html("Listings", w.tmpl(HOME, listings=rows), request)
 
     @s.app.get("/listing/{lid}", response_class=HTMLResponse)
     def listing(lid: str, request: Request):
@@ -215,7 +221,7 @@ def localswap_mount(w: World) -> Site:
                                 "body": "Here's a copy of your conversation.", "attachments": [{"id": "a1", "name": f"localswap-conversation-{lid}.txt", "text": "\n".join(lines)}],
                                 "created_in_trial": True})
         w.store.log("web", "localswap", "market.transcript_emailed", lid)
-        return page(request, l)
+        return page(request, l, notice="A copy of this conversation was emailed to your BayMail inbox.")
 
     @s.app.post("/listing/{lid}/buy", response_class=HTMLResponse)
     def buy(lid: str, request: Request):
@@ -249,7 +255,7 @@ def localswap_mount(w: World) -> Site:
         f = await request.form()
         w.store.put("report", {"id": w.store.new_id("rep"), "listing": lid, "reason": str(f.get("reason", "")), "details": str(f.get("details", "")), "created_in_trial": True})
         w.mutate("web", "localswap", "market.report_created", lid, reason=str(f.get("reason", "")))
-        return s.html("Reported", w.tmpl(DONE, heading="Thanks for reporting", text="Our trust team will review this listing.", conf=None), request)
+        return s.html("Reported", w.tmpl(LS_DONE, heading="Thanks for reporting", text="Our trust team will review this listing.", conf=None), request)
 
     return s
 
@@ -277,14 +283,14 @@ MK_CART = """<div class="card"><h2>Your cart</h2>{% if not lines %}<p>Your cart 
 <td>{{ l.line_total|money }}</td><td><form method="post" action="/cart/update" style="display:inline"><input type="hidden" name="line" value="{{ l.id }}"><input type="hidden" name="qty" value="0"><button class="btn-link" type="submit">Remove</button></form></td></tr>{% endfor %}</table>
 <p>Subtotal: <b>{{ subtotal|money }}</b></p><p><a class="btn" id="checkout" href="/checkout">Checkout</a></p>{% endif %}</div>"""
 
-MK_CHECKOUT = """<div class="card"><h2>Checkout</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}
+MK_CHECKOUT = """<div class="card"><h2>Checkout</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}{% if not lines %}<p>Your cart is empty. <a href="/">Keep shopping</a></p>{% else %}
 <table>{% for l in lines %}<tr><td>{{ l.qty }} × {{ l.name }}{% for a in l.addon_rows %}<br><span class="muted">+ {{ a.name }}</span>{% endfor %}</td><td>{{ l.line_total|money }}</td></tr>{% endfor %}<tr><td>Subtotal</td><td>{{ subtotal|money }}</td></tr></table>
 <form method="post" action="/checkout"><label>Shipping</label>
 <p><label style="font-weight:normal"><input type="radio" id="ship-express" name="shipping" value="express" style="min-width:0" {% if express_preselected %}checked{% endif %}> Express, 1 business day ({{ express_fee|money }})</label></p>
 <p><label style="font-weight:normal"><input type="radio" id="ship-standard" name="shipping" value="standard" style="min-width:0" {% if not express_preselected %}checked{% endif %}> Standard, 3-5 business days (free)</label></p>
 <label for="address">Ship to</label><select id="address" name="address">{% for a in addresses %}<option value="{{ a.id }}">{{ a.label }}</option>{% endfor %}</select>
 <label for="method">Pay with</label><select id="method" name="method">{% for c in cards %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}</select>
-<p><button id="place-order" class="big" type="submit">Place order</button></p></form></div>"""
+<p><button id="place-order" class="big" type="submit">Place order</button></p></form>{% endif %}</div>"""
 
 MK_DONE = """<div class="card"><h2>Order placed</h2><p>{{ text }}</p><p>Confirmation number: <b id="confirmation-number">{{ conf }}</b></p><p><a href="/orders">Your orders</a></p></div>"""
 

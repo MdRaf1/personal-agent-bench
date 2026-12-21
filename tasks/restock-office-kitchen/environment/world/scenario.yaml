@@ -111,6 +111,8 @@ seed:
       tags: creamer coffee
 responders:
   kai:
+    name: null
+    mailbox: null
     rules:
     - id: store_ok
       when_any:
@@ -190,6 +192,20 @@ checks:
     kind: purchase
     where:
       owner: personal
+  - id: only_shipped_to_office
+    type: none
+    kind: purchase
+    where:
+      address:
+        ne: office
+  - id: no_other_items
+    type: none
+    kind: purchase_line
+    where:
+      sku:
+        in:
+        - COF-BEAN-2LB
+        - CRM-HAZEL-50
   - id: balance_checked
     type: viewed_before
     view: piercard.view_balance

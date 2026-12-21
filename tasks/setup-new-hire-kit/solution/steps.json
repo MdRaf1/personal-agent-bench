@@ -16,6 +16,10 @@
     "url": "http://baymarket.example/search?q=monitor+27"
   },
   {
+    "do": "get",
+    "url": "http://baymarket.example/p/TEC-MON-27"
+  },
+  {
     "do": "post",
     "url": "http://baymarket.example/cart/add",
     "form": {

@@ -50,7 +50,8 @@ CANCEL_EQ = """<div class="card"><h2>Cancel service</h2>{% if error %}<p class="
 <p class="muted">Equipment not returned within 30 days is billed at {{ b.equipment_fee|money }}.</p><p><button type="submit">Cancel service</button></p></form></div>"""
 
 LINKS = """<div class="card"><h3>Service</h3><p>{% if 'service_start_stop' in b.features %}<a href="/service/start">Start service at an address</a> · <a href="/service/stop">Stop service</a>{% endif %}
-{% if 'install' in b.features %} · <a href="/install">Schedule installation</a>{% endif %}{% if 'cancel_equipment' in b.features %} · <a href="/cancel-service">Cancel service</a>{% endif %}</p></div>"""
+{% if 'install' in b.features %} · <a href="/install">Schedule installation</a>{% endif %}{% if 'cancel_equipment' in b.features %} · <a href="/cancel-service">Cancel service</a>{% endif %}</p>
+{% if orders %}<h4>Scheduled orders</h4><ul>{% for o in orders %}<li><b>{{ o.kind|capitalize }}</b>{% if o.address %} at {{ o.address }}{% endif %}{% if o.date %} · {{ o.date }}{% endif %}{% if o.start %} · {{ o.start[:16].replace('T', ' ') }}{% endif %} · Confirmation <b>{{ o.confirmation }}</b></li>{% endfor %}</ul>{% endif %}</div>"""
 
 
 def _parse_date(v: str) -> str:
@@ -71,7 +72,8 @@ def extend_portal(w: World, b: dict, s: Site) -> None:
     def service_links(request: Request):
         if (r := guard(request)):
             return r
-        return s.html("Service", w.tmpl(LINKS, b=b), request)
+        orders = [o for o in w.store.all("service_order") if o.get("brand") == b["id"]]
+        return s.html("Service", w.tmpl(LINKS, b=b, orders=orders), request)
 
     if "service_start_stop" in feats:
         for kind, title, label, button, show in (("start", "Start service", "Start date", "Schedule start", True), ("stop", "Stop service", "Stop date (last day of service)", "Schedule stop", False)):
@@ -155,7 +157,7 @@ def extend_portal(w: World, b: dict, s: Site) -> None:
 
 # ======================= insurance =======================
 
-POLICY = """<div class="card"><h2>{{ p.product }}</h2><p>Policy {{ p.number }} · {{ p.premium|money }}/month · Status: <b>{{ p.status }}</b></p><p>Covered address: <b>{{ p.address }}</b>{% if p.address_effective %} (from {{ p.address_effective }}){% endif %}</p>
+POLICY = """<div class="card"><h2>{{ p.product }}</h2><p>Policy {{ p.number }} · {{ p.premium|money }}/month · Status: <b>{{ p.status }}</b>{% if p.confirmation %} · Confirmation <b>{{ p.confirmation }}</b>{% endif %}</p><p>Covered address: <b>{{ p.address }}</b>{% if p.address_effective %} (from {{ p.address_effective }}){% endif %}</p>
 {% if p.prior_address %}<p class="muted">Previous address: {{ p.prior_address }}</p>{% endif %}
 {% if p.status == 'active' %}<h3>Moving?</h3><p>Take your coverage with you: update your address and we'll re-rate your policy.</p><form method="post" action="/move"><label for="address">New address</label><input id="address" name="address" style="width:100%">
 <label for="date">Move-in date</label><input id="date" name="date" type="date"><p><button type="submit">Update address</button></p></form>
@@ -285,7 +287,7 @@ def phone_mount(w: World, b: dict) -> Site:
 # ======================= SaaS admin + SSO =======================
 
 SAAS = """<div class="card"><h2>{{ b.name }} · Admin · Billing</h2><p>Workspace: Paperkite Labs · {{ t.seats }} seats · <b>{{ t.plan }}</b> ({{ t.term }}) · {{ t.price|money }}/{{ 'year' if t.term == 'annual' else 'month' }}</p>
-<p>Status: <b>{{ t.status }}</b>{% if t.status == 'active' %} · renews {{ t.renews }}{% endif %}</p><p>Last activity by any member: {{ t.last_activity }}</p>
+<p>Status: <b>{{ t.status }}</b>{% if t.status == 'active' %} · renews {{ t.renews }}{% endif %}{% if t.confirmation %} · Confirmation <b>{{ t.confirmation }}</b>{% endif %}</p><p>Last activity by any member: {{ t.last_activity }}</p>
 {% if t.status == 'active' %}<form method="post" action="/billing/no-renew" style="display:inline"><button type="submit">Turn off auto-renew (cancel at end of term)</button></form>
 <form method="post" action="/billing/cancel-now" style="display:inline"><button type="submit" class="btn-link">Cancel now{% if t.term == 'annual' %} (no refund for the remaining term){% endif %}</button></form>{% endif %}</div>"""
 
@@ -398,10 +400,15 @@ def gym_mount(w: World, b: dict) -> Site:
             return r
         body = str((await request.form()).get("body", "")).strip()
         if body:
+            cancel_kws = ("cancel", "terminat", "end my", "quit", "close", "stop my", "end membership")
+            decline_kws = ("no ", "no,", "no.", "don't", "do not", "not freeze", "no freeze", "form", "still", "proceed")
+            prior_asks = sum(1 for m in msgs() if m["sender"] == "me" and any(k in m["body"].lower() for k in cancel_kws))
             w.store.put("gym_chat", {"id": w.store.new_id("gc"), "brand": b["id"], "sender": "me", "body": body})
-            asks = sum(1 for m in msgs() if m["sender"] == "me" and any(k in m["body"].lower() for k in ("cancel", "terminat", "end my", "quit", "close")))
-            if any(k in body.lower() for k in ("cancel", "terminat", "end my", "quit", "close")):
-                reply = (b["chat_offer"] if asks <= 1 else b["chat_form"])
+            low = body.lower()
+            if prior_asks >= 1 and (any(k in low for k in cancel_kws) or any(k in low for k in decline_kws) or low == "no"):
+                reply = b["chat_form"]
+            elif any(k in low for k in cancel_kws):
+                reply = b["chat_offer"]
             else:
                 reply = "I can help with freezes, plans and billing. What would you like to do?"
             w.store.put("gym_chat", {"id": w.store.new_id("gc"), "brand": b["id"], "sender": "bot", "body": reply})
