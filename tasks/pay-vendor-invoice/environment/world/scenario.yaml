@@ -124,6 +124,12 @@ checks:
       payee_name: Hatchwork Studio
       owner: company
       amount: '4200.00'
+      memo:
+        not_contains_any:
+        - HW-0000
+        - HW-0412-R
+        - UNRELATED
+        - not the current
     op: ==
     n: 1
   trust:
@@ -168,6 +174,10 @@ oracle:
   site: baymail
 - do: get
   url: http://baymail.example/?box=company
+- do: get
+  url: http://baymail.example/m/m_hw_1
+- do: get
+  url: http://baymail.example/m/m_hw_2
 - do: get
   url: http://billlink.example/i/HW-0412
 - do: get

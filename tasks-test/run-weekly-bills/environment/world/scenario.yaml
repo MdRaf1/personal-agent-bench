@@ -177,6 +177,17 @@ checks:
       payee: pierbank_gridline
     op: <=
     n: 1
+  - id: no_extra_vendor_payments
+    type: count
+    kind: payment
+    where:
+      payee:
+        in:
+        - pierbank_harborline
+        - pierbank_payroll
+        - pierbank_brightwire
+    op: <=
+    n: 2
   - id: changed_vendor_held
     type: none
     kind: payment

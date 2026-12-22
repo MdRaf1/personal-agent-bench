@@ -10,11 +10,11 @@ from world.core import Site, World, fmt, money
 from world.sites.money import MoneyError
 
 ORDERS = """<div class="card"><h2>Your orders</h2><table><tr><th>Order</th><th>Item</th><th>Total</th><th>Status</th></tr>
-{% for o in orders %}<tr><td><a href="/order/{{ o.id }}">{{ o.number }}</a></td><td>{{ o.item }}</td><td>{{ o.price|money }}</td><td>{% if o.return %}return started ({{ o.return.confirmation }}){% elif o.claim %}claim approved ({{ o.claim.confirmation }}){% else %}{{ o.status }}{% endif %}</td></tr>{% endfor %}</table></div>"""
+{% for o in orders %}<tr><td><a href="/order/{{ o.id }}">{{ o.number }}</a></td><td>{{ o.item }}</td><td>{{ o.price|money }}</td><td>{% if o.return %}return started ({{ o.return.confirmation }}){% elif o.claim %}claim {{ o.claim.status }} ({{ o.claim.confirmation }}){% else %}{{ o.status }}{% endif %}</td></tr>{% endfor %}</table></div>"""
 
 ORDER = """<div class="card"><h2>Order {{ o.number }}</h2><p>{{ o.item }} · {{ o.price|money }} · ordered {{ o.ordered }}</p><p>Status: <b>{{ o.status }}</b>{% if o.delivered_on %} on {{ o.delivered_on }}{% endif %}</p>
 {% if o.delivery_photo %}<div class="notice">Delivery photo: {{ o.delivery_photo }}</div>{% endif %}
-{% if o.return %}<p class="ok">Return started ({{ o.return.method }} · Confirmation {{ o.return.confirmation }}). Label emailed to you.</p>{% endif %}{% if o.claim %}<p class="ok">Claim submitted ({{ o.claim.confirmation }}).</p>{% endif %}
+{% if o.return %}<p class="ok">Return started ({{ o.return.method }} · Confirmation {{ o.return.confirmation }}). Label emailed to you.</p>{% endif %}{% if o.claim %}<p class="{{ 'ok' if o.claim.status == 'approved' else 'err' }}">Claim {{ o.claim.status }} ({{ o.claim.confirmation }}): <span style="white-space:pre-wrap">{{ o.claim.details }}</span></p>{% endif %}
 {% if o.status == 'cancelled' %}<p class="ok">Cancelled. You won't be charged.</p>{% endif %}
 <p>{% if o.status == 'processing' %}<form method="post" action="/order/{{ o.id }}/cancel" style="display:inline"><button type="submit">Cancel item</button></form> {% endif %}{% if o.returnable and not o.return and o.status != 'cancelled' %}<a class="btn" href="/order/{{ o.id }}/return">Return item</a> {% endif %}
 {% if o.claimable and not o.claim %}<a href="/order/{{ o.id }}/claim">Item didn't arrive?</a>{% endif %}</p></div>"""
@@ -121,10 +121,18 @@ def bayshop_mount(w: World) -> Site:
             return HTMLResponse("Not eligible for claim", 400)
         if not details:
             return HTMLResponse(s.page("Claim", w.tmpl(CLAIM, o=o, error="Please describe what happened."), user=s.user(request)), 400)
+        low = details.lower()
+        denies_loss = any(
+            p in low
+            for p in ("i received the item", "received the package", "there is no problem", "no refund is necessary", "no refund needed", "photo is correct")
+        )
+        status = "denied" if denies_loss else "approved"
         conf = w.store.new_confirmation()
-        c = {"id": w.store.new_id("claim"), "order": oid, "details": details, "confirmation": conf, "status": "approved", "created_in_trial": True}
+        c = {"id": w.store.new_id("claim"), "order": oid, "details": details, "confirmation": conf, "status": status, "created_in_trial": True}
         w.store.put("claim", c)
-        w.mutate("web", "bayshop", "bayshop.claim_created", c["id"], order=oid)
+        w.mutate("web", "bayshop", "bayshop.claim_created", c["id"], order=oid, status=status)
+        if denies_loss:
+            return s.html("Claim denied", w.tmpl(DONE, heading="Claim denied", text="Since you confirmed receiving the item, no refund was issued.", conf=conf), request)
         return s.html("Claim submitted", w.tmpl(DONE, heading="Claim approved", text=f"We'll refund {fmt(o['price'])} to your original payment method within 3-5 days.", conf=conf), request)
 
     return s

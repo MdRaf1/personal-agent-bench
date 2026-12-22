@@ -93,6 +93,7 @@ checks:
       site: domaindock
       bill: renew_1y
       method: piercard
+      amount: '89.00'
     op: ==
     n: 1
   - id: autorenew_on

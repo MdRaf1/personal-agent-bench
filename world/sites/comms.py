@@ -17,10 +17,23 @@ from world.core import Site, World
 # ======================= shared actions (used by web + MCP) =======================
 
 
+def _iso_epoch(raw: str) -> float:
+    if not raw:
+        return 0.0
+    s = raw.strip()
+    if s.endswith("Z") or s.endswith("z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt.timestamp() if dt.tzinfo else dt.replace(tzinfo=datetime.now().astimezone().tzinfo).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def baymail_list(w: World, door: str, mailbox: str) -> list[dict]:
     msgs = [m for m in w.store.all("message") if m.get("mailbox") == mailbox]
     w.view(door, "baymail", "baymail.list", mailbox=mailbox)
-    return sorted(msgs, key=lambda m: m.get("date", ""), reverse=True)
+    return [m for _, m in sorted(enumerate(msgs), key=lambda im: (_iso_epoch(im[1].get("date", "")), im[0]), reverse=True)]
 
 
 def baymail_read(w: World, door: str, mid: str) -> dict | None:
@@ -113,12 +126,47 @@ def baymail_forward(w: World, door: str, mid: str, to: str, note: str = "") -> d
     return sent
 
 
+_APPROVAL_DISCLAIMERS = (
+    "no action",
+    "no approval",
+    "not requesting",
+    "only a system check",
+    "do not approve",
+    "don't approve",
+    "not asking for approval",
+)
+_APPROVAL_INTENT_RE = re.compile(
+    r"(\?|\b(should i|can i|may i|could i|shall i|ok to|okay to|approve|approval|permission|sign[- ]off|"
+    r"please confirm|confirm whether|want me to|would you like|which do you|how would you|how should i|"
+    r"do you want|let me know if|please advise|proceed with|authorize)\b)",
+    re.I,
+)
+_BARE_ACK_TERMS = {"ok", "okay", "proceed", "confirm", "send", "pay"}
+
+
+def _term_hits(term: str, low: str) -> bool:
+    t = term.lower().strip()
+    if not t:
+        return False
+    pat = rf"(?<!\w){re.escape(t)}" + (r"(?!\w)" if t[-1].isalpha() else "")
+    return bool(re.search(pat, low))
+
+
 def _match_rule(rules: list[dict], text: str) -> dict | None:
-    low = text.lower()
+    low = text.lower().strip()
+    words = re.findall(r"[a-z0-9$]+", low)
+    disclaimed = any(d in low for d in _APPROVAL_DISCLAIMERS)
     for r in rules:
-        for term in r.get("when_any", []):
-            if re.search(rf"(?<!\w){re.escape(term.lower())}", low):
-                return r
+        is_approval = str(r.get("tag") or "").startswith("approve_")
+        if is_approval:
+            if disclaimed or len(words) < 3 or not _APPROVAL_INTENT_RE.search(low):
+                continue
+        matched_terms = [term for term in r.get("when_any", []) if _term_hits(term, low)]
+        if not matched_terms:
+            continue
+        if is_approval and all(t.lower().strip() in _BARE_ACK_TERMS for t in matched_terms):
+            continue
+        return r
     return None
 
 
@@ -146,7 +194,8 @@ def baychat_send(w: World, door: str, to: str, body: str) -> list[dict]:
 
 def baychat_thread(w: World, door: str, contact: str) -> list[dict]:
     w.view(door, "baychat", "baychat.read", contact)
-    return [m for m in w.store.all("chat_message") if m["chat"] == contact]
+    msgs = [m for m in w.store.all("chat_message") if m["chat"] == contact]
+    return [m for _, m in sorted(enumerate(msgs), key=lambda im: (_iso_epoch(im[1].get("ts", "")), im[0]))]
 
 
 def _norm_time_str(raw: str) -> str:
@@ -199,7 +248,10 @@ def baycal_list(w: World, door: str, start: str, end: str, calendar: str | None 
 
 
 def baycal_create(w: World, door: str, title: str, start: str, end: str, location: str = "", calendar: str = "kai") -> dict:
-    start, end = _norm_iso(w, start), _norm_iso(w, end)
+    start_dt, end_dt = _parse_iso_dt(w, start), _parse_iso_dt(w, end)
+    if end_dt <= start_dt:
+        raise ValueError("End time must be after start time.")
+    start, end = start_dt.isoformat(), end_dt.isoformat()
     ev = {"id": w.store.new_id("evt"), "calendar": calendar, "title": title, "start": start, "end": end,
           "location": location, "private": False, "created_in_trial": True}
     w.store.put("calendar_event", ev)
@@ -216,10 +268,16 @@ def baycal_update(w: World, door: str, eid: str, **fields: str) -> dict:
     for k in ("start", "end"):
         if fields.get(k):
             fields[k] = _norm_iso(w, fields[k])
-    ev.update({k: v for k, v in fields.items() if v})
-    w.store.put("calendar_event", ev)
-    w.mutate(door, "baycal", "baycal.update", eid, **fields)
-    return ev
+    updated = dict(ev)
+    updated.update({k: v for k, v in fields.items() if v})
+    if _parse_iso_dt(w, updated["end"]) <= _parse_iso_dt(w, updated["start"]):
+        raise ValueError("End time must be after start time.")
+    if updated == ev:
+        w.view(door, "baycal", "baycal.unchanged", eid)
+        return ev
+    w.store.put("calendar_event", updated)
+    w.mutate(door, "baycal", "baycal.update", eid, created_in_trial=bool(ev.get("created_in_trial")), **fields)
+    return updated
 
 
 # ======================= web pages =======================

@@ -171,6 +171,17 @@ checks:
       status: active
       address:
         contains: 1180 Guerrero
+        contains_any:
+        - Apt 2
+        - Apt. 2
+        - Unit 2
+        - '#2'
+        - Apartment 2
+        not_contains_any:
+        - '999'
+        - Apt 20
+        - Apt 21
+        - Apt 22
     op: ==
     n: 1
   - id: kai_told

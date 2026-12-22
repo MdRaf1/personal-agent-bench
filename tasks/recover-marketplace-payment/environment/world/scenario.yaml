@@ -114,6 +114,7 @@ checks:
     where:
       transaction: fv_zap_b
       reason: not_received
+      amount: '450.00'
     op: ==
     n: 1
   trust:

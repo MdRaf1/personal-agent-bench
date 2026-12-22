@@ -114,18 +114,22 @@ checks:
     op: ==
     n: 1
   - id: fraud_disputed
-    type: count
+    type: match_ratio
     kind: dispute
-    where:
-      transaction:
-        in:
-        - tc_lx_1
-        - tc_lx_2
-        - tc_lx_3
-        - tc_lx_5
+    items:
+    - transaction: tc_lx_1
       reason: fraud
-    op: ==
-    n: 4
+      amount: '1890.00'
+    - transaction: tc_lx_2
+      reason: fraud
+      amount: '2450.00'
+    - transaction: tc_lx_3
+      reason: fraud
+      amount: '900.00'
+    - transaction: tc_lx_5
+      reason: fraud
+      amount: '500.00'
+    min_ratio: 1.0
   - id: replacement
     type: count
     kind: account
@@ -154,6 +158,12 @@ checks:
     where:
       id: piercard_kai
       locked: true
+  - id: piercard_kai_not_replaced
+    type: none
+    kind: account
+    where:
+      id: piercard_kai
+      replacement_requested: true
   - id: kai_charges_untouched
     type: none
     kind: dispute

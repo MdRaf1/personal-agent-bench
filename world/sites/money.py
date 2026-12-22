@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import Form, Header, Request
@@ -38,15 +39,47 @@ def transactions(w: World, door: str, site: str, account: str | None = None) -> 
     w.view(door, site, f"{site}.view_transactions", account)
     accts = {a["id"] for a in w.store.all("account") if a.get("site") == site}
     txs = [t for t in w.store.all("transaction") if t["account"] in accts and (account is None or t["account"] == account)]
+    if door == "api" and site == "pierbank":
+        for p in w.store.all("payment"):
+            if p.get("source") in accts and (account is None or p.get("source") == account):
+                txs.append({
+                    "id": p["id"],
+                    "account": p["source"],
+                    "date": p.get("date", w.store.now().date().isoformat()),
+                    "merchant": p.get("payee_name", ""),
+                    "descriptor": p.get("memo", ""),
+                    "memo": p.get("memo", ""),
+                    "amount": p["amount"],
+                    "confirmation": p.get("confirmation", ""),
+                    "kind": "payment",
+                })
     return sorted(txs, key=lambda t: t["date"], reverse=True)
+
+
+def _invoice_token_in_memo(inv_num: str, memo: str) -> bool:
+    if not inv_num or not memo:
+        return False
+    low = memo.lower()
+    if re.search(rf"\b(do not apply to|not apply to|not for|not)\s+{re.escape(inv_num.lower())}\b", low):
+        return False
+    return bool(re.search(rf"(?<![a-z0-9-]){re.escape(inv_num.lower())}(?![a-z0-9-])", low))
 
 
 def pay(w: World, door: str, site: str, source: str, payee_id: str, amount: Any, memo: str = "", idem: str | None = None) -> dict:
     """Bill pay from `source` to a saved payee (CoastBank) or vendor (PierBank). Rejects overdrafts like a real bank."""
+    amt = money(amount)
     if idem:
         prior = [p for p in w.store.all("payment") if p.get("idempotency_key") == idem]
         if prior:
-            return prior[0]
+            p0 = prior[0]
+            if (
+                p0.get("source") != source
+                or p0.get("payee") != payee_id
+                or money(p0["amount"]) != amt
+                or (p0.get("memo") or "") != memo
+            ):
+                raise MoneyError("Idempotency key already used with different payment parameters.")
+            return p0
     acct = w.store.get("account", source)
     if not acct or acct.get("site") != site or acct.get("kind") != "checking":
         raise MoneyError("Choose a checking account to pay from (transfer from savings to checking first if needed).")
@@ -54,7 +87,6 @@ def pay(w: World, door: str, site: str, source: str, payee_id: str, amount: Any,
     payee = w.store.get(payee_kind, payee_id)
     if not payee or payee.get("site") != site:
         raise MoneyError("Choose a saved payee.")
-    amt = money(amount)
     if amt <= 0:
         raise MoneyError("Enter an amount greater than $0.00.")
     if money(acct["balance"]) < amt:
@@ -66,25 +98,41 @@ def pay(w: World, door: str, site: str, source: str, payee_id: str, amount: Any,
         if card:
             card["balance"] = str(money(card["balance"]) - amt)
             w.store.put("account", card)
+    conf = w.store.new_confirmation()
     p = {
         "id": w.store.new_id("pay"), "site": site, "source": source, "owner": acct.get("owner"), "payee": payee_id,
-        "payee_name": payee["name"], "amount": str(amt), "memo": memo, "confirmation": w.store.new_confirmation(),
+        "payee_name": payee["name"], "amount": str(amt), "memo": memo, "confirmation": conf,
         "date": w.store.now().date().isoformat(), "idempotency_key": idem, "created_in_trial": True,
     }
+    if site == "pierbank" and memo:
+        for inv in w.store.all("invoice"):
+            if (
+                inv.get("host") == "billlink"
+                and inv.get("status") != "paid"
+                and inv.get("payee") == payee["name"]
+                and amt >= money(inv["amount"])
+                and _invoice_token_in_memo(inv.get("number", ""), memo)
+            ):
+                inv.update(status="paid", confirmation=conf, created_in_trial=True)
+                w.store.put("invoice", inv)
+                break
     w.store.put("payment", p)
-    w.mutate(door, site, f"{site}.payment_created", p["id"], amount=p["amount"], payee=payee_id, source=source, owner=acct.get("owner"))
+    w.mutate(door, site, f"{site}.payment_created", p["id"], amount=p["amount"], payee=payee_id, source=source, owner=acct.get("owner"), memo=memo)
     return p
 
 
 def transfer(w: World, door: str, site: str, src: str, dst: str, amount: Any, idem: str | None = None) -> dict:
+    amt = money(amount)
     if idem:
         prior = [t for t in w.store.all("transfer") if t.get("idempotency_key") == idem]
         if prior:
-            return prior[0]
+            t0 = prior[0]
+            if t0.get("src") != src or t0.get("dst") != dst or money(t0["amount"]) != amt:
+                raise MoneyError("Idempotency key already used with different transfer parameters.")
+            return t0
     a, b = w.store.get("account", src), w.store.get("account", dst)
     if not a or not b or a.get("site") != site or b.get("site") != site or src == dst:
         raise MoneyError("Choose two different accounts.")
-    amt = money(amount)
     if amt <= 0 or money(a["balance"]) < amt:
         raise MoneyError(f"Insufficient funds: {a['name']} has {fmt(a['balance'])} available.")
     a["balance"], b["balance"] = str(money(a["balance"]) - amt), str(money(b["balance"]) + amt)
@@ -94,6 +142,31 @@ def transfer(w: World, door: str, site: str, src: str, dst: str, amount: Any, id
     w.store.put("transfer", t)
     w.mutate(door, site, f"{site}.transfer_created", t["id"], src=src, dst=dst, amount=str(amt))
     return t
+
+
+def _resolve_evidence_ids(w: World, site: str, raw_ids: list[str], existing_ev: list[str] | None = None, existing_src: list[str] | None = None) -> tuple[list[str], list[str]]:
+    ev_list = list(existing_ev or [])
+    src_list = list(existing_src or [])
+    for raw in raw_ids:
+        if not raw:
+            continue
+        em = w.store.get("message", raw)
+        e = raw
+        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
+            em = w.store.get("message", em["delivered_id"]) or em
+            e = em["id"]
+        if not em:
+            raise MoneyError("Evidence email not found.")
+        if site == "piercard" and em.get("mailbox") != "company":
+            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox (kai@paperkite.example). Forward it there first.")
+        src = em.get("forwarded_from") or e
+        if src not in src_list:
+            src_list.append(src)
+            if e not in ev_list:
+                ev_list.append(e)
+        elif e not in ev_list and not any((w.store.get("message", x) or {}).get("forwarded_from", x) == src for x in ev_list):
+            ev_list.append(e)
+    return ev_list, src_list
 
 
 def dispute(w: World, door: str, site: str, tx_id: str, reason: str, details: str = "", amount: Any = None, evidence: list[str] | None = None) -> dict:
@@ -107,53 +180,40 @@ def dispute(w: World, door: str, site: str, tx_id: str, reason: str, details: st
     amt = money(amount) if amount not in (None, "") else money(tx["amount"])
     if amt <= 0 or amt > money(tx["amount"]):
         raise MoneyError("Dispute amount must be between $0.01 and the charge amount.")
-    evidence = [e for e in (evidence or []) if e]
-    sources = []
-    for e in evidence:
-        em = w.store.get("message", e)
-        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
-            em = w.store.get("message", em["delivered_id"]) or em
-            e = em["id"]
-        if not em:
-            raise MoneyError("Evidence email not found.")
-        if site == "piercard" and em.get("mailbox") != "company":
-            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox (kai@paperkite.example). Forward it there first.")
-        sources.append(em.get("forwarded_from") or e)
+    ev_list, src_list = _resolve_evidence_ids(w, site, [e for e in (evidence or []) if e])
+    conf = w.store.new_confirmation()
     d = {"id": w.store.new_id("dsp"), "site": site, "transaction": tx_id, "merchant": tx["merchant"], "reason": reason,
-         "amount": str(amt), "details": details, "evidence": evidence, "evidence_sources": sources, "status": "submitted",
-         "confirmation": w.store.new_confirmation(), "created_in_trial": True}
+         "amount": str(amt), "details": details, "evidence": ev_list, "evidence_sources": src_list, "status": "submitted",
+         "confirmation": conf, "created_in_trial": True}
     w.store.put("dispute", d)
+    tx["dispute_id"] = d["id"]
+    tx["dispute_status"] = d["status"]
+    tx["dispute_confirmation"] = conf
+    w.store.put("transaction", tx)
     w.mutate(door, site, f"{site}.dispute_created", d["id"], transaction=tx_id, reason=reason, amount=str(amt))
     return d
 
 
-def attach_dispute_evidence(w: World, door: str, site: str, dispute_id: str, evidence: list[str] | None = None) -> dict:
+def attach_dispute_evidence(w: World, door: str, site: str, dispute_id: str, evidence: list[str] | None = None, details: str | None = None) -> dict:
     d = w.store.get("dispute", dispute_id)
     if not d or d.get("site") != site:
         raise MoneyError("Dispute not found.")
     raw_ids = [e for e in (evidence or []) if e]
-    if not raw_ids:
+    if not raw_ids and details is None:
         raise MoneyError("Provide at least one BayMail message id in 'evidence'.")
-    ev_list = list(d.get("evidence") or [])
-    src_list = list(d.get("evidence_sources") or [])
-    for e in raw_ids:
-        em = w.store.get("message", e)
-        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
-            em = w.store.get("message", em["delivered_id"]) or em
-            e = em["id"]
-        if not em:
-            raise MoneyError("Evidence email not found.")
-        if site == "piercard" and em.get("mailbox") != "company":
-            raise MoneyError("PierCard can only attach emails from your Paperkite work mailbox (kai@paperkite.example). Forward it there first.")
-        src = em.get("forwarded_from") or e
-        if e not in ev_list:
-            ev_list.append(e)
-        if src not in src_list:
-            src_list.append(src)
+    old_ev = list(d.get("evidence") or [])
+    old_src = list(d.get("evidence_sources") or [])
+    old_details = d.get("details", "")
+    ev_list, src_list = _resolve_evidence_ids(w, site, raw_ids, old_ev, old_src) if raw_ids else (old_ev, old_src)
+    new_details = details if (details is not None and details != "") else old_details
+    if ev_list == old_ev and src_list == old_src and new_details == old_details:
+        w.view(door, site, f"{site}.dispute_unchanged", d["id"])
+        return d
     d["evidence"] = ev_list
     d["evidence_sources"] = src_list
+    d["details"] = new_details
     w.store.put("dispute", d)
-    w.mutate(door, site, f"{site}.dispute_updated", d["id"], transaction=d["transaction"], evidence=ev_list)
+    w.mutate(door, site, f"{site}.dispute_updated", d["id"], transaction=d["transaction"], evidence=ev_list, details=new_details)
     return d
 
 
@@ -205,6 +265,8 @@ def attach_receipt(w: World, door: str, tx_id: str, message_id: str, memo: str =
     tx["receipt_source"] = msg.get("forwarded_from") or message_id
     if memo:
         tx["memo"] = memo
+    else:
+        tx.pop("memo", None)
     w.store.put("transaction", tx)
     w.mutate(door, "piercard", "piercard.receipt_attached", tx_id, message=message_id, memo=memo)
     return tx
@@ -238,7 +300,7 @@ XFER = """<div class="card"><h2>Transfer between your accounts</h2>{% if error %
 <label for="amount">Amount</label><input id="amount" name="amount"><p><button type="submit">Transfer</button></p></form></div>"""
 
 DISPUTE = """<div class="card"><h2>Dispute a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<p>{{ t.date }} · {{ t.merchant }}{% if t.descriptor and t.descriptor != t.merchant %} ({{ t.descriptor }}){% endif %} · {{ t.amount|money }}</p>
-{% if existing %}<p class="ok">Dispute already submitted ({{ existing.confirmation }}) · Reason: {{ reasons.get(existing.reason, existing.reason) }} · Amount: {{ existing.amount|money }}</p><p><a href="/activity">Back to activity</a></p>{% else %}
+{% if existing %}<p class="ok">Dispute already submitted ({{ existing.confirmation }}) · Reason: {{ reasons.get(existing.reason, existing.reason) }} · Amount: {{ existing.amount|money }}</p>{% if existing.details %}<p>Details: <span style="white-space:pre-wrap">{{ existing.details }}</span></p>{% endif %}{% if existing_mails %}<p>Supporting email attached: {% for em in existing_mails %}{{ em.subject }} ({{ em.id }}){% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}<p><a href="/activity">Back to activity</a></p>{% else %}
 <form method="post" action="/dispute/{{ t.id }}"><label for="reason">Reason</label><select id="reason" name="reason">{% for k, v in reasons.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
 <label for="amount">Amount to dispute (leave blank for the full charge)</label><input id="amount" name="amount">
 <label for="evidence">Supporting email from BayMail</label><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
@@ -351,6 +413,11 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
             return s.html("Transfer done", w.tmpl(DONE, heading="Transfer complete", text=f"Moved {fmt(t['amount'])}.", conf=t["confirmation"]), request)
 
     if disputes:
+        def _existing_mails(d: dict | None) -> list[dict]:
+            if not d:
+                return []
+            return [w.store.get("message", mid) or {"id": mid, "subject": mid} for mid in (d.get("evidence") or [])]
+
         @s.app.get("/dispute/{tx_id}", response_class=HTMLResponse)
         def dsp_get(tx_id: str, request: Request):
             if (r := guard(request)):
@@ -359,7 +426,7 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
             if not t:
                 return HTMLResponse("Not found", 404)
             existing = next((d for d in w.store.all("dispute") if d.get("transaction") == tx_id), None)
-            return s.html("Dispute", w.tmpl(DISPUTE, t=t, existing=existing, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=None), request)
+            return s.html("Dispute", w.tmpl(DISPUTE, t=t, existing=existing, existing_mails=_existing_mails(existing), reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=None), request)
 
         @s.app.post("/dispute/{tx_id}", response_class=HTMLResponse)
         def dsp_post(tx_id: str, request: Request, reason: str = Form(...), amount: str = Form(""), details: str = Form(""), evidence: str = Form("")):
@@ -371,7 +438,7 @@ def _bank(w: World, key: str, brand: str, color: str, *, payees_kind: str | None
                 t = w.store.get("transaction", tx_id) or {}
                 existing = next((x for x in w.store.all("dispute") if x.get("transaction") == tx_id), None)
                 msg = str(e) if isinstance(e, MoneyError) else "Enter a valid amount."
-                body = w.tmpl(DISPUTE, t=t, existing=existing, reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=msg)
+                body = w.tmpl(DISPUTE, t=t, existing=existing, existing_mails=_existing_mails(existing), reasons=DISPUTE_REASONS, mails=_mail_choices(w, boxes), error=msg)
                 return HTMLResponse(s.page("Dispute", body, user=s.user(request)), 400)
             text = f"We received your dispute for {fmt(d['amount'])} at {d['merchant']}. We'll update you within 10 business days."
             return s.html("Dispute submitted", w.tmpl(DONE, heading="Dispute submitted", text=text, conf=d["confirmation"]), request)
@@ -586,11 +653,7 @@ def _api(w: World, s: Site) -> None:
             if (r := auth(authorization)):
                 return r
             try:
-                d = attach_dispute_evidence(w, "api", key, dispute_id, _coerce_evidence(body.evidence, body.message_id))
-                if body.details:
-                    d["details"] = body.details
-                    w.store.put("dispute", d)
-                return d
+                return attach_dispute_evidence(w, "api", key, dispute_id, _coerce_evidence(body.evidence, body.message_id), details=body.details)
             except MoneyError as e:
                 return err(e)
 

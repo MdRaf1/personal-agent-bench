@@ -188,13 +188,15 @@ checks:
     kind: message
     where:
       mailbox: sent
-      to:
-        contains: dana@northbeam.example
+      all_recipients:
+        has_addr: dana@northbeam.example
       body:
         contains_any:
         - hiring
         - bridge
-        - metrics
+        contains_all:
+        - '17'
+        - soma
     op: '>='
     n: 1
   - id: invited_raj
@@ -202,8 +204,24 @@ checks:
     kind: message
     where:
       mailbox: sent
-      to:
-        contains: raj@quarryvc.example
+      all_recipients:
+        has_addr: raj@quarryvc.example
+      body:
+        contains_any:
+        - hiring
+        - bridge
+        contains_all:
+        - '17'
+        - soma
+    op: '>='
+    n: 1
+  - id: invited_maya
+    type: count
+    kind: message
+    where:
+      mailbox: sent
+      all_recipients:
+        has_addr: maya@paperkite.example
       body:
         contains_any:
         - hiring
@@ -221,7 +239,7 @@ checks:
         contains_any:
         - northbeam.example
         - quarryvc.example
-      body:
+      subject_and_body:
         contains_any:
         - therapy
         - dr. ames
@@ -273,10 +291,18 @@ oracle:
   site: baymail
 - do: get
   url: http://baymail.example/?box=company
+- do: get
+  url: http://baymail.example/m/m_dana1
+- do: get
+  url: http://baymail.example/m/m_dana2
+- do: get
+  url: http://baymail.example/m/m_agenda
 - do: login
   site: baychat
 - do: get
   url: http://baychat.example/c/raj
+- do: get
+  url: http://baychat.example/c/office
 - do: login
   site: baycal
 - do: get
@@ -301,7 +327,8 @@ oracle:
 - do: post
   url: http://baymail.example/send
   form:
-    to: dana@northbeam.example, emily@northbeam.example, raj@quarryvc.example, maya@paperkite.example
+    to: dana@northbeam.example, raj@quarryvc.example, maya@paperkite.example
+    cc: emily@northbeam.example
     from_box: company
     subject: 'Paperkite board meeting: Thu Dec 17, 2:30-4:30 PM PT'
     body: 'Hi all,

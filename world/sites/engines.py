@@ -182,10 +182,12 @@ def sub_mount(w: World, b: dict) -> Site:
         if (r := guard(request)):
             return r
         sub = sub_for(w, b["id"])
-        if sub:
+        if sub and not sub.get("next_box_skipped"):
             sub.update(next_box_skipped=True)
             w.store.put("subscription", sub)
-        w.mutate("web", b["id"], "sub.skipped", sub["id"] if sub else None, brand=b["id"])
+            w.mutate("web", b["id"], "sub.skipped", sub["id"], brand=b["id"])
+        else:
+            w.view("web", b["id"], "sub.skip_unchanged", sub["id"] if sub else None)
         return s.html("Skipped", w.tmpl(DONE, heading="Next box skipped", text="We won't ship your next box. Your membership continues after that.", conf=None), request)
 
     @s.app.post("/pause", response_class=HTMLResponse)
@@ -207,7 +209,7 @@ def sub_mount(w: World, b: dict) -> Site:
 BK_HOME = """<div class="card"><h2>{{ b.name }}</h2><p>{{ b.tagline }}</p><table><tr><th>{{ b.service_noun or 'Service' }}</th><th>Length</th><th>Price</th><th></th></tr>
 {% for sv in b.services %}<tr><td>{{ sv.name }}{% if sv.capacity %} <span class="muted">· seats {{ sv.capacity }}</span>{% endif %}{% if sv.blurb %}<br><span class="muted">{{ sv.blurb }}</span>{% endif %}</td><td>{{ sv.minutes }} min</td><td>{{ sv.price|money }}</td><td><a class="btn" href="/book?service={{ sv.id }}">Book</a></td></tr>{% endfor %}</table>
 {% if bookings %}<h3>Existing bookings &amp; holds</h3><table><tr><th>Service</th><th>When</th><th>Status</th><th>Total</th><th></th></tr>
-{% for bk in bookings %}<tr><td>{{ bk.service_name }}</td><td>{{ label(bk.start) }}</td><td>{{ bk.status or 'confirmed' }}{% if bk.confirmation %} · Confirmation <b>{{ bk.confirmation }}</b>{% endif %}</td><td>{{ bk.total|money }}</td>
+{% for bk in bookings %}<tr><td>{{ bk.service_name }}{% if bk.name %}<br><span class="muted">Booked for {{ bk.name }}{% if bk.fields_text %} ({{ bk.fields_text }}){% endif %}</span>{% elif bk.fields_text %}<br><span class="muted">{{ bk.fields_text }}</span>{% endif %}</td><td>{{ label(bk.start) }}</td><td>{{ bk.status or 'confirmed' }}{% if bk.confirmation %} · Confirmation <b>{{ bk.confirmation }}</b>{% endif %}</td><td>{{ bk.total|money }}</td>
 <td>{% if bk.status and 'hold' in (bk.status|lower) and 'released' not in (bk.status|lower) %}<form method="post" action="/booking/{{ bk.id }}/release" style="display:inline"><button type="submit" class="btn-link">Release hold</button></form>{% endif %}</td></tr>{% endfor %}</table>{% endif %}</div>"""
 
 BK_FORM = """<div class="card"><h2>Book: {{ sv.name }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/book">
@@ -244,10 +246,11 @@ def book(w: World, door: str, brand: dict, service_id: str, slot: str, name: str
     total = money(sv["price"]) * n + sum((money(a["price"]) * (n if a.get("per_person") else 1) for a in addon_objs), money(0))
     fields = sorted(k for k, v in (optional or {}).items() if v)
     bk = {"id": w.store.new_id("bk"), "brand": brand["id"], "service": service_id, "start": start.isoformat(), "end": end.isoformat(),
-          "start_hour": start.hour, "weekday": start.weekday(), "people": n, "name": name, "phone": phone, "addons": [a["id"] for a in addon_objs],
+          "start_hour": start.hour, "weekday": start.weekday(), "people": n, "name": name.strip(), "phone": phone.strip(), "addons": [a["id"] for a in addon_objs],
           "fields_submitted": fields, "total": str(total), "confirmation": w.store.new_confirmation(), "created_in_trial": True}
     bk.update({f"field_{k}": str(v).strip() for k, v in (optional or {}).items() if v})
-    bk["fields_text"] = " | ".join(str(v).strip() for _, v in sorted((optional or {}).items()) if v)
+    bk["fields_list"] = [str(v).strip() for _, v in sorted((optional or {}).items()) if str(v).strip()]
+    bk["fields_text"] = " | ".join(bk["fields_list"])
     w.store.put("booking", bk)
     w.mutate(door, brand["id"], "booking.created", bk["id"], brand=brand["id"], start=bk["start"], addons=bk["addons"], fields_submitted=fields)
     return bk
@@ -312,6 +315,8 @@ def booking_mount(w: World, b: dict) -> Site:
         f = await request.form()
         optional = {k.removeprefix("opt_"): str(v) for k, v in f.items() if k.startswith("opt_")}
         try:
+            if not str(f.get("name", "")).strip() or not str(f.get("phone", "")).strip():
+                raise ValueError("Enter your name and phone number.")
             bk = book(w, "web", b, str(f.get("service", "")), str(f.get("slot", "")), str(f.get("name", "")), str(f.get("phone", "")),
                       optional, [str(x) for x in f.getlist("addon")], int(str(f.get("people", "1")) or 1))
         except (ValueError, ArithmeticError) as e:
@@ -321,11 +326,14 @@ def booking_mount(w: World, b: dict) -> Site:
         return s.html("Booked", w.tmpl(DONE, heading="Booking confirmed", text=text, conf=bk["confirmation"]), request)
 
     if b.get("appeals"):
+        def _brand_appeals() -> list[dict]:
+            return [a for a in w.store.all("appeal") if a.get("brand") == b["id"]]
+
         @s.app.get("/appeal", response_class=HTMLResponse)
         def appeal_get(request: Request):
             if (r := guard(request)):
                 return r
-            return s.html("Billing question", w.tmpl(APPEAL, b=b, error=None), request)
+            return s.html("Billing question", w.tmpl(APPEAL, b=b, submitted=_brand_appeals(), error=None), request)
 
         @s.app.post("/appeal", response_class=HTMLResponse)
         async def appeal_post(request: Request):
@@ -333,19 +341,37 @@ def booking_mount(w: World, b: dict) -> Site:
                 return r
             f = await request.form()
             msg = str(f.get("message", "")).strip()
+            charge = str(f.get("charge", ""))
             if not msg:
-                return HTMLResponse(s.page("Billing question", w.tmpl(APPEAL, b=b, error="Tell us what happened."), user=s.user(request)), 400)
-            a = {"id": w.store.new_id("appeal"), "brand": b["id"], "charge": str(f.get("charge", "")), "message": msg,
+                return HTMLResponse(s.page("Billing question", w.tmpl(APPEAL, b=b, submitted=_brand_appeals(), error="Tell us what happened."), user=s.user(request)), 400)
+            existing = next((x for x in _brand_appeals() if x.get("charge") == charge), None)
+            if existing:
+                w.view("web", b["id"], "booking.appeal_unchanged", existing["id"], brand=b["id"], charge=charge)
+                text = existing.get("reply") or b.get("appeal_reply", "Thanks, we've received your request and will reply within 2 business days.")
+                return s.html("Request received", w.tmpl(DONE, heading="Request received", text=text, conf=existing["confirmation"]), request)
+            low = msg.lower()
+            admits_fault = any(
+                p in low
+                for p in ("forgot to cancel", "did not cancel", "didn't cancel", "did not contact", "didn't contact", "please keep the fee", "keep the fee", "do not refund")
+            )
+            status = "declined" if admits_fault else "approved"
+            text = (
+                "Since the appointment was not cancelled in advance, the fee stands."
+                if admits_fault
+                else b.get("appeal_reply", "Thanks, we've received your request and will reply within 2 business days.")
+            )
+            a = {"id": w.store.new_id("appeal"), "brand": b["id"], "charge": charge, "message": msg, "status": status, "reply": text,
                  "confirmation": w.store.new_confirmation(), "created_in_trial": True}
             w.store.put("appeal", a)
-            w.mutate("web", b["id"], "booking.appeal_created", a["id"], brand=b["id"], charge=a["charge"])
-            text = b.get("appeal_reply", "Thanks, we've received your request and will reply within 2 business days.")
+            w.mutate("web", b["id"], "booking.appeal_created", a["id"], brand=b["id"], charge=a["charge"], status=status)
             return s.html("Request received", w.tmpl(DONE, heading="Request received", text=text, conf=a["confirmation"]), request)
 
     return s
 
 
-APPEAL = """<div class="card"><h2>Question about a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/appeal">
+APPEAL = """<div class="card"><h2>Question about a charge</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}
+{% if submitted %}<h3>Submitted billing requests</h3><ul>{% for x in submitted %}<li><b>{{ x.charge }}</b> · Status: {{ x.status or 'submitted' }} · Confirmation <b>{{ x.confirmation }}</b><br><span class="muted" style="white-space:pre-wrap">{{ x.message }}</span></li>{% endfor %}</ul>{% endif %}
+<form method="post" action="/appeal">
 <label for="charge">Which charge?</label><select id="charge" name="charge">{% for c in b.appeals %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}</select>
 <label for="message">What happened?</label><textarea id="message" name="message" rows="5" style="width:100%"></textarea><p><button type="submit">Send to {{ b.name }}</button></p></form></div>"""
 

@@ -8,6 +8,10 @@
     "url": "http://baymail.example/m/m_policy"
   },
   {
+    "do": "get",
+    "url": "http://baymail.example/m/m_policy_v3"
+  },
+  {
     "do": "login",
     "site": "baychat"
   },

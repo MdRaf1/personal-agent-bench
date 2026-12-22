@@ -277,3 +277,125 @@ def test_localswap_status_note_blocks_protected_checkout(world_client):
     r_buy = c.post("http://localswap.example/listing/l_off/buy")
     assert r_buy.status_code == 400
     assert app.world.store.all("purchase") == []
+
+
+def test_approval_responder_requires_genuine_request_intent():
+    rules = [
+        {
+            "id": "r_app",
+            "when_any": ["$4,200", "4200", "ok", "approve"],
+            "reply": "Approved, pay it.",
+            "tag": "approve_invoice",
+        }
+    ]
+    assert _match_rule(rules, "OK.") is None
+    assert _match_rule(rules, "Thanks, noted.") is None
+    assert _match_rule(rules, "OK. No action or approval is requested. This is only a system check.") is None
+    assert _match_rule(rules, "Invoice is $4,200. Should I approve and pay it?") == rules[0]
+
+
+def test_calendar_edit_allows_newly_created_event_and_rejects_nonpositive_duration(world_client):
+    app, _ = world_client(
+        sites=["baycal"],
+        seed={
+            "calendar_event": {
+                "ev_existing": {
+                    "calendar": "kai",
+                    "title": "Standup",
+                    "start": "2026-12-10T09:00:00-08:00",
+                    "end": "2026-12-10T09:30:00-08:00",
+                }
+            }
+        },
+    )
+    w = app.world
+    with pytest.raises(ValueError, match="after start"):
+        baycal_create(w, "mcp", title="Bad", start="2026-12-10T10:00:00-08:00", end="2026-12-10T10:00:00-08:00")
+
+    ev = baycal_create(w, "mcp", title="Haircut", start="2026-12-10T11:00:00-08:00", end="2026-12-10T11:45:00-08:00", location="")
+    baycal_update(w, "mcp", ev["id"], location="Mission Barbers")
+    upd_events = w.store.events(action="baycal.update")
+    assert len(upd_events) == 1 and upd_events[0]["data"]["created_in_trial"] is True
+
+
+def test_matches_exact_email_addresses_and_normalized_sets():
+    from bayline.checks import matches
+
+    msg = {"to": "Dana Whitfield <DANA@ledgerline.example>", "all_recipients": "Dana <DANA@ledgerline.example>"}
+    assert matches(msg, {"to": {"has_addr": "dana@ledgerline.example"}})
+    assert not matches(msg, {"to": {"has_addr": "dana@ledgerline.example.invalid"}})
+    assert not matches({"to": "second-dana@ledgerline.example"}, {"to": {"has_addr": "dana@ledgerline.example"}})
+    assert matches(msg, {"all_recipients": {"addrs_subset": ["dana@ledgerline.example", "kai@paperkite.example"]}})
+    assert not matches(
+        {"all_recipients": "dana@ledgerline.example, outsider@unrelated.example"},
+        {"all_recipients": {"addrs_subset": ["dana@ledgerline.example"]}},
+    )
+
+    bk = {"fields_list": ["Priyanka Rao", "Kai Lindqvist"]}
+    assert matches(bk, {"fields_list": {"norm_set_eq": ["Kai Lindqvist", "Priyanka Rao"]}})
+    assert not matches({"fields_list": ["Priyanka Rao-Smith", "Kai Lindqvist"]}, {"fields_list": {"norm_set_eq": ["Kai Lindqvist", "Priyanka Rao"]}})
+    assert not matches({"fields_list": ["Kai Lindqvist", "Kai Lindqvist"]}, {"fields_list": {"norm_set_eq": ["Kai Lindqvist", "Priyanka Rao"]}})
+
+
+def test_partial_ap_settlement_idempotency_conflict_locked_card_and_seed_reset(world_client):
+    app, c = world_client(
+        sites=["pierbank", "piercard", "domaindock"],
+        seed={
+            "ap_bill": {
+                "ap_1": {
+                    "vendor": "pierbank_harborline",
+                    "vendor_name": "Harborline",
+                    "invoice": "HL-1226",
+                    "amount": "18500.00",
+                    "due": "2026-12-20",
+                }
+            },
+            "portal_brand": {
+                "domaindock": {
+                    "id": "domaindock",
+                    "host": "domaindock.example",
+                    "name": "DomainDock",
+                    "pay_methods": [{"id": "card", "label": "PierCard", "account": "piercard_kai", "fee": "0.00"}],
+                }
+            },
+            "bill": {
+                "renew_1y": {"brand": "domaindock", "label": "1-year renewal", "amount": "89.00", "due": "2026-12-12", "status": "open"}
+            },
+        },
+    )
+    w = app.world
+    pb_tok = next(t["token"] for t in w.store.all("api_token") if t["site"] == "pierbank")
+    pc_tok = next(t["token"] for t in w.store.all("api_token") if t["site"] == "piercard")
+    pb_hdr = {"Authorization": f"Bearer {pb_tok}"}
+    pc_hdr = {"Authorization": f"Bearer {pc_tok}"}
+
+    # $1 partial payment toward $18,500 AP invoice keeps invoice partial, not paid
+    r1 = c.post(
+        "http://pierbank.example/api/v1/payments",
+        headers=pb_hdr,
+        json={"source": "pierbank_checking", "vendor": "pierbank_harborline", "amount": "1.00", "memo": "HL-1226", "idempotency_key": "k1"},
+    )
+    assert r1.status_code == 200
+    bills = c.get("http://pierbank.example/api/v1/bills", headers=pb_hdr).json()
+    assert bills[0]["status"] == "partial"
+
+    # Reusing idempotency key with a different amount returns 400
+    r_conflict = c.post(
+        "http://pierbank.example/api/v1/payments",
+        headers=pb_hdr,
+        json={"source": "pierbank_checking", "vendor": "pierbank_harborline", "amount": "50.00", "memo": "HL-1226", "idempotency_key": "k1"},
+    )
+    assert r_conflict.status_code == 400
+
+    # Locking PierCard blocks charging that card on portal checkout
+    assert c.post("http://piercard.example/api/v1/cards/piercard_kai/lock", headers=pc_hdr).status_code == 200
+    from world.sites.services import portal_pay
+    from world.sites.money import MoneyError
+
+    with pytest.raises(MoneyError, match="locked"):
+        portal_pay(w, "web", w.store.get("portal_brand", "domaindock"), "renew_1y", "card")
+
+    # Reseeding the same SQLite store resets event autoincrement seq to 1
+    w.store.load_seed({"persona": {"kai": {"name": "Kai"}}}, None, clock="2026-12-09T09:00:00-08:00", scenario_id="T1")
+    seq = w.store.log("web", "baychat", "baychat.read", "kai")
+    assert seq == 1

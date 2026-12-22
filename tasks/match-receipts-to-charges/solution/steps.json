@@ -9,7 +9,19 @@
   },
   {
     "do": "get",
+    "url": "http://baymail.example/m/m_rc_ride"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_rc_deli"
+  },
+  {
+    "do": "get",
     "url": "http://baymail.example/?box=personal"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_rc_print"
   },
   {
     "do": "post",

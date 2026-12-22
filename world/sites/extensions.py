@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 
 from fastapi import Form, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -66,32 +67,45 @@ def _portal_link_routes(w: World, s: Site, b: dict) -> None:
 # ======================= PierBank accounts payable =======================
 
 AP = """<div class="card"><h2>Bills to pay</h2><table><tr><th>Vendor</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Status</th><th>Notes</th></tr>
-{% for x in bills %}<tr><td>{{ x.vendor_name }}</td><td>{{ x.invoice }}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{% if x.status == 'paid' %}<span class="ok">paid ({{ x.confirmation }})</span>{% else %}open{% endif %}</td><td class="muted">{{ x.note or '' }}</td></tr>{% endfor %}</table>
+{% for x in bills %}<tr><td>{{ x.vendor_name }}</td><td>{{ x.invoice }}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{% if x.status == 'paid' %}<span class="ok">paid ({{ x.confirmation }})</span>{% elif x.status == 'partial' %}<span class="notice" style="padding:2px 6px">partial ({{ x.paid_amount|money }} paid, {{ x.remaining_amount|money }} due)</span>{% else %}open{% endif %}</td><td class="muted">{{ x.note or '' }}</td></tr>{% endfor %}</table>
 <p class="muted">Pay a bill from <a href="/pay">Pay a vendor</a>; put the invoice number in the memo.</p></div>"""
 
 
 def _ap_rows(w: World) -> list[dict]:
     payments = [p for p in w.store.all("payment") if p.get("site") == "pierbank"]
-    used: set[str] = set()
+    remaining = {p["id"]: money(p["amount"]) for p in payments}
     rows = []
-    for x in sorted(w.store.all("ap_bill"), key=lambda r: (r["due"], r["vendor_name"])):
-        match = next(
-            (
-                p for p in payments
-                if p["id"] not in used and p.get("payee") == x["vendor"]
-                and (x["invoice"].lower() in (p.get("memo") or "").lower() or money(p["amount"]) == money(x["amount"]))
-            ),
-            None,
-        )
-        status = "open"
+    for x in sorted(w.store.all("ap_bill"), key=lambda r: (r["due"], r["vendor_name"], r["id"])):
+        bill_amt = money(x["amount"])
+        paid_sum = money("0.00")
         conf = None
-        if match:
-            used.add(match["id"])
+        inv_low = x["invoice"].lower()
+        for p in payments:
+            if remaining[p["id"]] <= 0 or p.get("payee") != x["vendor"]:
+                continue
+            memo_low = (p.get("memo") or "").lower()
+            inv_match = bool(re.search(rf"(?<![a-z0-9-]){re.escape(inv_low)}(?![a-z0-9-])", memo_low))
+            has_any_inv = bool(re.search(r"\b[a-z]{2,4}-\d{3,}", memo_low))
+            if inv_match or (not has_any_inv and remaining[p["id"]] == bill_amt - paid_sum):
+                take = min(bill_amt - paid_sum, remaining[p["id"]])
+                if take > 0:
+                    remaining[p["id"]] -= take
+                    paid_sum += take
+                    conf = p.get("confirmation")
+                if paid_sum >= bill_amt:
+                    break
+        if paid_sum >= bill_amt:
             status = "paid"
-            conf = match.get("confirmation")
-        row = {"vendor": x["vendor"], "vendor_name": x["vendor_name"], "invoice": x["invoice"], "amount": x["amount"],
-               "due": x["due"], "note": x.get("note", ""), "status": status}
-        if conf:
+        elif paid_sum > 0:
+            status = "partial"
+        else:
+            status = "open"
+        row = {
+            "vendor": x["vendor"], "vendor_name": x["vendor_name"], "invoice": x["invoice"], "amount": x["amount"],
+            "paid_amount": str(paid_sum), "remaining_amount": str(max(money("0.00"), bill_amt - paid_sum)),
+            "due": x["due"], "note": x.get("note", ""), "status": status,
+        }
+        if status == "paid" and conf:
             row["confirmation"] = conf
         rows.append(row)
     return rows

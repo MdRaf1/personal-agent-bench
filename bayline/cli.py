@@ -65,9 +65,16 @@ def cmd_gate(a) -> int:
 
     if a.determinism:
         res = determinism(select(a.only), env=a.env, n=a.n)
-        bad = [k for k, v in res.items() if not v["pass"]]
-        print(f"determinism: {len(res) - len(bad)}/{len(res)} identical" + (f"; differ: {bad}" if bad else ""))
-        return 0 if not bad else 1
+        infra = [k for k, v in res.items() if v.get("infra_error")]
+        differ = [k for k, v in res.items() if not v["pass"] and not v.get("infra_error")]
+        ok_n = len(res) - len(infra) - len(differ)
+        parts = [f"determinism: {ok_n}/{len(res)} identical"]
+        if differ:
+            parts.append(f"differ: {differ}")
+        if infra:
+            parts.append(f"unstarted/infra: {infra}")
+        print("; ".join(parts))
+        return 0 if (not differ and not infra) else 1
     res = gate(select(a.only), env=a.env, n=a.n)
     for sid, r in sorted(res.items()):
         print(f"{sid}: {'PASS' if r['pass'] else 'FAIL ' + r['reason']}  (oracle {r['oracle_agent_sec']}s)")

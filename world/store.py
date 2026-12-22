@@ -52,6 +52,10 @@ class Store:
         with self._lock:
             self._db.execute("DELETE FROM objects")
             self._db.execute("DELETE FROM events")
+            try:
+                self._db.execute("DELETE FROM sqlite_sequence WHERE name='events'")
+            except sqlite3.OperationalError:
+                pass
             self._db.execute("DELETE FROM meta")
             for kind, objs in merged.items():
                 for oid, obj in (objs or {}).items():

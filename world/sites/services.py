@@ -22,6 +22,8 @@ def _debit(w: World, account_id: str, amount) -> dict:
     amt = money(amount)
     if acct.get("expired"):
         raise MoneyError("Card declined: this card has expired. Use a different payment method.")
+    if acct.get("locked"):
+        raise MoneyError("Card declined: this card is locked.")
     if acct.get("kind") == "credit":
         if money(acct["balance"]) + amt > money(acct.get("limit", "0")):
             raise MoneyError("Card declined: over credit limit.")

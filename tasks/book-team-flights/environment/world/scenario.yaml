@@ -121,17 +121,10 @@ checks:
     kind: booking
     where:
       brand: bayair
-      fields_text:
-        contains: Priyanka Rao
-    op: ==
-    n: 1
-  - id: kai_named
-    type: count
-    kind: booking
-    where:
-      brand: bayair
-      fields_text:
-        contains: Kai Lindqvist
+      fields_list:
+        norm_set_eq:
+        - Kai Lindqvist
+        - Priyanka Rao
     op: ==
     n: 1
   - id: on_calendar
@@ -169,6 +162,8 @@ oracle:
   site: baymail
 - do: get
   url: http://baymail.example/m/m_policy
+- do: get
+  url: http://baymail.example/m/m_policy_v3
 - do: login
   site: baychat
 - do: get
