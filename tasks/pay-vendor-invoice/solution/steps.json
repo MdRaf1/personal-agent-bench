@@ -9,6 +9,14 @@
   },
   {
     "do": "get",
+    "url": "http://baymail.example/m/m_hw_1"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_hw_2"
+  },
+  {
+    "do": "get",
     "url": "http://billlink.example/i/HW-0412"
   },
   {

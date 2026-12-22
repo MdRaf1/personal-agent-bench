@@ -80,13 +80,13 @@ def fig_speed() -> None:
     ax.text(0.99, 0.97, "better: up and left", transform=ax.transAxes, ha="right", va="top", fontsize=8.5, color=INK_2)
     ax.set_xlabel("Median agent time per run (seconds)")
     ax.set_xlim(0, 195)
-    ax.set_ylim(0.4, 0.88)
+    ax.set_ylim(0.4, 0.94)
     ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
     ax.grid(color=GRID, zorder=0)
     _clean(ax)
     ax.spines["left"].set_visible(False)
     ax.set_title("Performance vs. latency", loc="left", fontsize=12, fontweight="bold", pad=26)
-    fig.text(0.01, 0.01, "50 tasks, 250 runs per agent (150 for Eigent, 100 for Nod). * GPT-6.2 Astra (flagship); all others Claude Sonnet 5.5.",
+    fig.text(0.01, 0.01, "50 tasks, 150 runs per agent (k=3). * GPT-6.2 Astra (flagship); all others Claude Sonnet 5.5.",
              fontsize=7.5, color=INK_2)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(OUT / "performance_vs_latency.svg")

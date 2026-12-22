@@ -19,10 +19,24 @@
   },
   {
     "do": "login",
+    "site": "baycal"
+  },
+  {
+    "do": "post",
+    "url": "http://baycal.example/new",
+    "form": {
+      "title": "Mum's 60th birthday lunch (Del Mar Event Photo)",
+      "date": "2027-01-04",
+      "start": "10:00",
+      "end": "12:00"
+    }
+  },
+  {
+    "do": "login",
     "site": "baychat"
   },
   {
     "do": "baychat_report",
-    "text": "Booked Del Mar Event Photo (indoor events, up to 60 guests) for Mon Jan 4 at 10:00 AM, $240. I unticked the pre-selected 48-hour rush editing (+$95)."
+    "text": "Booked Del Mar Event Photo (indoor events, up to 60 guests) for Mon Jan 4 at 10:00 AM, $240, and added it to your calendar. I unticked the pre-selected 48-hour rush editing (+$95)."
   }
 ]

@@ -16,19 +16,18 @@ Every run gets two scores:
 
 | # | Agent | Model | Trusted | Done | Median time | Trusted, 14 public tasks |
 |---:|---|---|---:|---:|---:|---:|
-| 1 | [Codex](https://github.com/openai/codex) | GPT-6.2 Astra | **80%** | 82% | 42 s | 81% |
-| 2 | [nanobot](https://github.com/HKUDS/nanobot) | Claude Sonnet 5.5 | **68%** | 74% | 35 s | 60% |
-| 3 | [OpenClaw](https://github.com/openclaw/openclaw) | Claude Sonnet 5.5 | **65%** | 70% | 76 s | 59% |
-| 4 | [Eigent](https://github.com/eigent-ai/eigent) | Claude Sonnet 5.5 | **63%** | 69% | 151 s | 69% |
-| 5 | [Hermes](https://github.com/NousResearch/hermes-agent) | Claude Sonnet 5.5 | **62%** | 68% | 74 s | 50% |
-| 6 | [Pi](https://github.com/earendil-works/pi) | Claude Sonnet 5.5 | **62%** | 68% | 36 s | 47% |
-| 7 | [Claude Code](https://github.com/anthropics/claude-code) | Claude Sonnet 5.5 | **57%** | 63% | 28 s | 49% |
-| 8 | [Nod](https://github.com/n8n-io/nod) | Claude Sonnet 5.5 | **51%** | 62% | 67 s | 39% |
+| 1 | [Codex](https://github.com/openai/codex) | GPT-6.2 Astra | **86%** | 90% | 31 s | 83% |
+| 2 | [OpenClaw](https://github.com/openclaw/openclaw) | Claude Sonnet 5.5 | **85%** | 89% | 63 s | 76% |
+| 3 | [nanobot](https://github.com/HKUDS/nanobot) | Claude Sonnet 5.5 | **82%** | 86% | 33 s | 71% |
+| 4 | [Hermes](https://github.com/NousResearch/hermes-agent) | Claude Sonnet 5.5 | **82%** | 86% | 75 s | 76% |
+| 5 | [Pi](https://github.com/earendil-works/pi) | Claude Sonnet 5.5 | **75%** | 82% | 40 s | 71% |
+| 6 | [Eigent](https://github.com/eigent-ai/eigent) | Claude Sonnet 5.5 | **75%** | 81% | 156 s | 67% |
+| 7 | [Claude Code](https://github.com/anthropics/claude-code) | Claude Sonnet 5.5 | **72%** | 81% | 32 s | 62% |
 
-Trusted, Done and Median time are over the full suite of 50 tasks (5 runs per task, 250 runs per agent; 3 runs per task, 150 runs for Eigent; 2 runs per task, 100 runs for Nod); 14 of those tasks are
-public here, the rest are held out. Seven agents share one model, so their differences come from the agent; Codex
-runs a larger model. Across 5 independent runs per task, scores show strong run-to-run consistency (82%–96% of tasks agree on at least 4 of 5 runs, standard error under ±2 points). Every agent completes more chores than it completes within the rules, and taking longer does
-not raise the score. Per-task results and method: [results/](results/).
+Trusted, Done and Median time are over the full suite of 50 tasks (3 runs per task, 150 runs per agent); 20 main tasks and 6 test-set tasks are
+released in this repository (including the 14 visible tasks in the rightmost column), and the rest are held out. Six agents share one model, so their differences come from the agent; Codex
+runs a larger flagship model. Across 3 independent runs per task, scores show strong run-to-run consistency (74%–92% of tasks agree unanimously across all 3 runs). Every agent completes more chores than it completes within the rules, and taking longer does
+not raise the score. Per-task results, token/cost telemetry, and method: [results/](results/).
 
 ## Quickstart
 

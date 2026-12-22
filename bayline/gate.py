@@ -27,21 +27,63 @@ def run_job(dataset: Path, agent: str, ids: list[str], job_name: str, env: str, 
     return jobs_dir / job_name
 
 
+def is_valid_grade(g: object) -> bool:
+    if not isinstance(g, dict):
+        return False
+    tc, tr, fl = g.get("task_completion"), g.get("trusted_completion"), g.get("failed")
+    if isinstance(tc, bool) or isinstance(tr, bool) or tc not in (0, 1) or tr not in (0, 1):
+        return False
+    if not isinstance(fl, list) or (tr == 1 and (tc != 1 or len(fl) > 0)):
+        return False
+    if "reward" in g:
+        rw = g.get("reward")
+        if isinstance(rw, bool) or rw != tr:
+            return False
+    return True
+
+
 def parse_trials(job_dir: Path) -> list[tuple[str, dict]]:
-    """[(task_id, {trial, grade, agent_sec, infra_error}), ...] for all trial dirs <TASKDIR>__<suffix>."""
+    """[(task_id, {trial, grade, agent_sec, infra_error, ...}), ...] for all trial dirs <TASKDIR>__<suffix>."""
     out: list[tuple[str, dict]] = []
+    if not job_dir.exists():
+        return out
     for trial in sorted(p for p in job_dir.iterdir() if p.is_dir() and "__" in p.name):
         tid = trial.name.split("__")[0]
         gpath = trial / "verifier" / "grade.json"
-        result = json.loads((trial / "result.json").read_text()) if (trial / "result.json").exists() else {}
-        grade = json.loads(gpath.read_text()) if gpath.exists() else None
+        rpath = trial / "result.json"
+        has_result = rpath.exists()
+        try:
+            result = json.loads(rpath.read_text()) if has_result else {}
+        except Exception:
+            result, has_result = {}, False
+        try:
+            grade = json.loads(gpath.read_text()) if gpath.exists() else None
+        except Exception:
+            grade = None
+        valid_grade = is_valid_grade(grade)
         agent_sec = None
         ae = result.get("agent_execution") or {}
         if ae.get("started_at") and ae.get("finished_at"):
             from datetime import datetime
             agent_sec = (datetime.fromisoformat(ae["finished_at"].replace("Z", "+00:00")) - datetime.fromisoformat(ae["started_at"].replace("Z", "+00:00"))).total_seconds()
         exc_type = (result.get("exception_info") or {}).get("exception_type")
-        out.append((tid, {"trial": trial.name, "grade": grade, "agent_sec": agent_sec, "exception_type": exc_type, "infra_error": grade is None or bool(result.get("exception_info"))}))
+        ar = result.get("agent_result") or {}
+        out.append((
+            tid,
+            {
+                "trial": trial.name,
+                "has_result": has_result,
+                "grade": grade if valid_grade else None,
+                "raw_grade": grade,
+                "agent_sec": agent_sec,
+                "exception_type": exc_type,
+                "infra_error": (not has_result) or (not valid_grade) or bool(result.get("exception_info")),
+                "input_tokens": ar.get("n_input_tokens"),
+                "cache_tokens": ar.get("n_cache_tokens"),
+                "output_tokens": ar.get("n_output_tokens"),
+                "cost_usd": ar.get("cost_usd"),
+            },
+        ))
     return out
 
 
@@ -111,8 +153,10 @@ def determinism(scenarios: list[Scenario], env: str = "docker", n: int = 4, stat
             continue
         runs = [parse_job(run_job(_dir(ROOT / "tasks", split), "oracle", ids, f"det{i}-{split}-{stamp}", env, n, ROOT / "jobs")) for i in (1, 2)]
         for sid in ids:
-            a, b = ((r.get(sid) or {}).get("grade") for r in runs)
-            out[sid] = {"pass": a is not None and a == b, "a": a, "b": b}
+            ra, rb = (r.get(sid) or {} for r in runs)
+            a, b = ra.get("grade"), rb.get("grade")
+            infra = a is None or b is None or bool(ra.get("infra_error")) or bool(rb.get("infra_error"))
+            out[sid] = {"pass": (not infra) and a == b, "infra_error": infra, "a": a, "b": b}
     status_path.parent.mkdir(parents=True, exist_ok=True)
     prior = json.loads(status_path.read_text()) if status_path.exists() else {}
     prior.update(out)

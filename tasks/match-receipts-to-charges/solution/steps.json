@@ -9,7 +9,19 @@
   },
   {
     "do": "get",
+    "url": "http://baymail.example/m/m_rc_ride"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_rc_deli"
+  },
+  {
+    "do": "get",
     "url": "http://baymail.example/?box=personal"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_rc_print"
   },
   {
     "do": "post",
@@ -32,7 +44,7 @@
     "url": "http://piercard.example/receipt/tc_ride2",
     "form": {
       "message": "m_rc_ride",
-      "memo": "Ride to SFO for investor trip"
+      "memo": "Ride from Townsend St to SFO"
     }
   },
   {

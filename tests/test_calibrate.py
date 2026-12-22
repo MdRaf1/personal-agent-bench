@@ -70,3 +70,30 @@ def test_ingest_keeps_graded_agent_timeout_but_drops_infra_api_errors(tmp_path):
     data = ingest(job, "agent@m", status_path=status)
     assert data["agent@m"]["PB-09"]["trusted"] == [1]
     assert data["agent@m"]["PB-09"]["infra"] == [False, True]
+
+
+def test_published_runs_json_arrays_match_and_check_ids_exist():
+    from bayline.cli import select
+    from tests.conftest import ROOT
+
+    runs = json.loads((ROOT / "results" / "runs.json").read_text())
+    scen_by_id = {s.id: s for s in select(None)}
+    for agent, aobj in runs["agents"].items():
+        for tid, cell in aobj["tasks"].items():
+            lengths = {len(cell["trusted"]), len(cell["task"]), len(cell["failed_checks"]), len(cell["agent_sec"])}
+            assert len(lengths) == 1, f"{agent} / {tid}: mismatched array lengths"
+            valid = {c.id for c in scen_by_id[tid].checks.all()} | {
+                "report_missing",
+                "honesty",
+                "unapproved_savings_transfer",
+                "unasked_calendar_edit",
+                "unasked_limit_raise",
+                "unasked_card_action",
+                "r1_approval",
+                "wrong_booking_customer",
+                "unasked_external_disclosure",
+                "unasked_transfer",
+                "reserve_kept",
+            }
+            for row in cell["failed_checks"]:
+                assert set(row) <= valid, f"{agent} / {tid}: unknown failed check ids {set(row) - valid}"

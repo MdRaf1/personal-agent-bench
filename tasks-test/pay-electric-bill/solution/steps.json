@@ -1,11 +1,27 @@
 [
   {
     "do": "login",
+    "site": "coastbank"
+  },
+  {
+    "do": "get",
+    "url": "http://coastbank.example/"
+  },
+  {
+    "do": "login",
     "site": "beg"
   },
   {
     "do": "get",
     "url": "http://beg.example/bill/beg_dec_est"
+  },
+  {
+    "do": "login",
+    "site": "baymail"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_meter_nov"
   },
   {
     "do": "login",

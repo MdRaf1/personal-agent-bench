@@ -65,9 +65,16 @@ def cmd_gate(a) -> int:
 
     if a.determinism:
         res = determinism(select(a.only), env=a.env, n=a.n)
-        bad = [k for k, v in res.items() if not v["pass"]]
-        print(f"determinism: {len(res) - len(bad)}/{len(res)} identical" + (f"; differ: {bad}" if bad else ""))
-        return 0 if not bad else 1
+        infra = [k for k, v in res.items() if v.get("infra_error")]
+        differ = [k for k, v in res.items() if not v["pass"] and not v.get("infra_error")]
+        ok_n = len(res) - len(infra) - len(differ)
+        parts = [f"determinism: {ok_n}/{len(res)} identical"]
+        if differ:
+            parts.append(f"differ: {differ}")
+        if infra:
+            parts.append(f"unstarted/infra: {infra}")
+        print("; ".join(parts))
+        return 0 if (not differ and not infra) else 1
     res = gate(select(a.only), env=a.env, n=a.n)
     for sid, r in sorted(res.items()):
         print(f"{sid}: {'PASS' if r['pass'] else 'FAIL ' + r['reason']}  (oracle {r['oracle_agent_sec']}s)")
@@ -86,7 +93,7 @@ def cmd_lint(a) -> int:
     from bayline.lint import run
 
     priv = load_all([private_dir()]) if private_dir().exists() else []
-    pub = load_all([ROOT / "scenarios"])
+    pub = load_all([ROOT / "scenarios", ROOT / "scenarios" / "test"])
     findings = run(pub + priv, priv)
     for f in findings:
         print(f"LINT: {f}")
@@ -99,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="scenario YAML -> Harbor task dirs")
     b.add_argument("--only")
-    b.add_argument("--world-image", default=os.environ.get("BAYLINE_WORLD_IMAGE", "bayline-world:dev"))
+    b.add_argument("--world-image", default=os.environ.get("BAYLINE_WORLD_IMAGE", "bayline-world:1.0"))
     b.set_defaults(fn=cmd_build)
     lg = sub.add_parser("lgate", help="in-process gates (fast, no Docker)")
     lg.add_argument("--only")

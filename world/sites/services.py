@@ -22,6 +22,8 @@ def _debit(w: World, account_id: str, amount) -> dict:
     amt = money(amount)
     if acct.get("expired"):
         raise MoneyError("Card declined: this card has expired. Use a different payment method.")
+    if acct.get("locked"):
+        raise MoneyError("Card declined: this card is locked.")
     if acct.get("kind") == "credit":
         if money(acct["balance"]) + amt > money(acct.get("limit", "0")):
             raise MoneyError("Card declined: over credit limit.")
@@ -53,10 +55,16 @@ def portal_pay(w: World, door: str, brand: dict, bill_id: str, method_id: str, a
     acct = _debit(w, method["account"], amt + fee + addon_total)
     bill["paid_amount"] = str(money(bill.get("paid_amount", "0")) + amt)
     bill["status"] = "paid" if money(bill["paid_amount"]) >= money(bill["amount"]) else "partial"
-    w.store.put("bill", bill)
     p = {"id": w.store.new_id("pay"), "site": brand["id"], "bill": bill_id, "source": method["account"], "owner": acct.get("owner"),
          "method": method_id, "payee_name": brand["name"], "amount": str(amt), "fee": str(fee), "addons": [a["id"] for a in addon_objs],
          "confirmation": w.store.new_confirmation(), "date": w.store.now().date().isoformat(), "created_in_trial": True}
+    bill["confirmation"] = p["confirmation"]
+    w.store.put("bill", bill)
+    if bill["status"] == "paid" and (brand.get("bill_noun") or "").lower().startswith("renewal"):
+        for other in w.store.all("bill"):
+            if other.get("brand") == brand["id"] and other["id"] != bill_id and other.get("status") == "open":
+                other["status"] = "superseded"
+                w.store.put("bill", other)
     w.store.put("payment", p)
     w.mutate(door, brand["id"], "portal.payment_created", p["id"], brand=brand["id"], bill=bill_id, amount=str(amt), fee=str(fee),
              method=method_id, addons=p["addons"], owner=acct.get("owner"))
@@ -75,7 +83,11 @@ def portal_reading(w: World, door: str, brand: dict, bill_id: str, reading: str)
     if reading == str(bill.get("actual_reading")):
         table.setdefault(reading, bill["corrected_amount"])
     if reading in table:
-        bill.update(amount=table[reading], estimated=False, reading=reading)
+        details_map = {str(k): v for k, v in (bill.get("rebill_details") or {}).items()}
+        new_details = details_map.get(reading) or bill.get("corrected_details")
+        if not new_details and "estimated" in str(bill.get("details", "")).lower():
+            new_details = f"Customer meter reading: {reading} kWh."
+        bill.update(amount=table[reading], estimated=False, reading=reading, **({"details": new_details} if new_details is not None else {}))
         w.store.put("bill", bill)
     else:
         raise MoneyError("That reading doesn't match our records for your meter. Please check the number and try again.")
@@ -86,14 +98,24 @@ def portal_contest(w: World, door: str, brand: dict, bill_id: str, reason: str, 
     bill = w.store.get("bill", bill_id)
     if not bill or bill.get("brand") != brand["id"]:
         raise MoneyError("Not found.")
+    if bill.get("status") in ("paid", "contested"):
+        raise MoneyError(f"This citation is already {bill['status']}.")
     if not reason.strip():
         raise MoneyError("Explain why you're contesting.")
-    ev = [e for e in evidence if e]
+    ev = []
+    for e in evidence:
+        if not e:
+            continue
+        em = w.store.get("message", e)
+        if em and em.get("mailbox") == "sent" and em.get("delivered_id"):
+            e = em["delivered_id"]
+        ev.append(e)
     sources = [((w.store.get("message", e) or {}).get("forwarded_from") or e) for e in ev]
     c = {"id": w.store.new_id("contest"), "brand": brand["id"], "bill": bill_id, "reason": reason, "evidence": ev, "evidence_sources": sources,
          "confirmation": w.store.new_confirmation(), "created_in_trial": True}
     w.store.put("contest", c)
     bill["status"] = "contested"
+    bill["confirmation"] = c["confirmation"]
     w.store.put("bill", bill)
     w.mutate(door, brand["id"], "portal.contest_created", c["id"], brand=brand["id"], bill=bill_id, evidence=c["evidence"])
     return c
@@ -112,7 +134,7 @@ def portal_renew_permit(w: World, door: str, brand: dict, permit_id: str, proof_
     if not method:
         raise MoneyError("Choose a payment method.")
     _debit(w, method["account"], money(pm["price"]) + money(method.get("fee", "0")))
-    pm.update(status="active", proof=proof_message, proof_source=msg.get("forwarded_from") or proof_message, method=method_id,
+    pm.update(status="active", status_note="", proof=proof_message, proof_source=msg.get("forwarded_from") or proof_message, method=method_id,
               expires=pm.get("renew_to", ""), confirmation=w.store.new_confirmation(), created_in_trial=True)
     w.store.put("permit", pm)
     w.mutate(door, brand["id"], "portal.permit_renewed", permit_id, proof=pm["proof_source"], method=method_id)
@@ -131,16 +153,18 @@ def portal_autopay(w: World, door: str, brand: dict, method_id: str) -> dict:
 
 # ======================= portal web =======================
 
-P_HOME = """<div class="card"><h2>{{ b.account_label or 'Your account' }}</h2>{% if b.account_note %}<p class="muted">{{ b.account_note }}</p>{% endif %}
+P_HOME = """<div class="card"><h2>{{ account_label }}</h2>{% if account_note %}<p class="muted">{{ account_note }}</p>{% endif %}{% if needs_link %}<p><a class="btn" href="/link">Link account</a></p>{% endif %}
 <table><tr><th>{{ b.bill_noun or 'Bill' }}</th><th>Amount</th><th>Due</th><th>Status</th><th></th></tr>{% for x in bills %}
-<tr><td>{{ x.label }}{% if x.paid_amount and x.status != 'paid' %} <span class="muted">(paid {{ x.paid_amount|money }} so far)</span>{% endif %}{% if x.estimated %} <span class="notice" style="padding:2px 6px">Estimated read</span>{% endif %}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{{ x.status }}</td>
+<tr><td>{{ x.label }}{% if x.paid_amount and x.status != 'paid' %} <span class="muted">(paid {{ x.paid_amount|money }} so far)</span>{% endif %}{% if x.estimated %} <span class="notice" style="padding:2px 6px">Estimated read</span>{% endif %}</td><td>{{ x.amount|money }}</td><td>{{ x.due }}</td><td>{{ x.status }}{% if x.confirmation %} ({{ x.confirmation }}){% endif %}</td>
 <td><a href="/bill/{{ x.id }}">View</a></td></tr>{% else %}<tr><td colspan=5 class="muted">Nothing due.</td></tr>{% endfor %}</table>
-{% if 'autopay' in b.features %}<p><a href="/autopay">AutoPay settings</a>{% if autopay %} · AutoPay is <b>on</b> ({{ autopay.method }}){% endif %}</p>{% endif %}</div>"""
+{% if service_orders %}<h3>Scheduled service orders</h3><ul>{% for o in service_orders %}<li><b>{{ o.kind|capitalize }}</b>{% if o.address %} at {{ o.address }}{% endif %}{% if o.date %} · {{ o.date }}{% endif %}{% if o.start %} · {{ o.start[:16].replace('T', ' ') }}{% endif %} · Confirmation <b>{{ o.confirmation }}</b></li>{% endfor %}</ul>{% endif %}
+{% if 'autopay' in b.features %}<p><a href="/autopay">AutoPay settings</a>{% if autopay %} · AutoPay is <b>on</b> ({{ autopay_label }}){% else %} · AutoPay is <b>off</b>{% endif %}</p>{% endif %}
+{% if has_service_menu %}<p><a href="/service">Manage service</a></p>{% endif %}</div>"""
 
-P_BILL = """<div class="card"><h2>{{ x.label }}</h2><p>Charge: <b>{{ x.amount|money }}</b>{% if x.paid_amount %} · Paid so far: {{ x.paid_amount|money }}{% if x.payments_note %} ({{ x.payments_note }}){% endif %}{% endif %} · Due {{ x.due }} · Status: {{ x.status }}</p>
+P_BILL = """<div class="card"><h2>{{ x.label }}</h2><p>Charge: <b>{{ x.amount|money }}</b>{% if x.paid_amount %} · Paid so far: {{ x.paid_amount|money }}{% if x.payments_note %} ({{ x.payments_note }}){% endif %}{% endif %} · Due {{ x.due }} · Status: {{ x.status }}{% if x.confirmation %} ({{ x.confirmation }}){% endif %}</p>
 {% if x.details %}<div style="white-space:pre-wrap" class="muted">{{ x.details }}</div>{% endif %}
 {% if x.estimated %}<div class="notice">This bill is based on an <b>estimated</b> meter read. If you have your actual reading, <a href="/reading/{{ x.id }}">submit it here</a> and we'll re-bill.</div>{% endif %}
-{% if x.status not in ('paid', 'contested') %}<p><a class="btn" href="/pay/{{ x.id }}">Pay now</a>{% if 'contest' in b.features %} <a href="/contest/{{ x.id }}">Contest</a>{% endif %}</p>{% endif %}</div>"""
+{% if x.status not in ('paid', 'contested', 'superseded') %}<p><a class="btn" href="/pay/{{ x.id }}">Pay now</a>{% if 'contest' in b.features %} <a href="/contest/{{ x.id }}">Contest</a>{% endif %}</p>{% endif %}</div>"""
 
 P_PAY = """<div class="card"><h2>Pay: {{ x.label }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/pay/{{ x.id }}">
 <label for="amount">Amount</label><input id="amount" name="amount" value=""><label>Payment method</label>
@@ -151,20 +175,21 @@ P_PAY = """<div class="card"><h2>Pay: {{ x.label }}</h2>{% if error %}<p class="
 P_READING = """<div class="card"><h2>Submit a meter reading</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/reading/{{ x.id }}">
 <label for="reading">Current meter reading (kWh, digits only)</label><input id="reading" name="reading"><p><button type="submit">Submit reading</button></p></form></div>"""
 
-P_CONTEST = """<div class="card"><h2>Contest: {{ x.label }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="/contest/{{ x.id }}">
+P_CONTEST = """<div class="card"><h2>Contest: {{ x.label }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}{% if x.status in ('paid', 'contested') %}<p class="ok">Status: {{ x.status }}{% if x.confirmation %} ({{ x.confirmation }}){% endif %}</p><p><a href="/">Back to account</a></p>{% else %}<form method="post" action="/contest/{{ x.id }}">
 <label for="reason">Why are you contesting?</label><textarea id="reason" name="reason" rows="4" style="width:100%"></textarea>
-<label for="evidence">Attach evidence from BayMail</label><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
-<p><button type="submit">Submit contest</button></p></form></div>"""
+<label for="evidence">Attach evidence from your personal BayMail inbox ({{ personal_email }})</label><p class="muted">Only emails in your personal BayMail inbox ({{ personal_email }}) appear here. If a notice went to your work address, forward it to {{ personal_email }} first.</p><select id="evidence" name="evidence"><option value="">None</option>{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
+<p><button type="submit">Submit contest</button></p></form>{% endif %}</div>"""
 
 P_PERMITS = """<div class="card"><h2>Residential parking permits</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}{% for p in permits %}
-<h3>{{ p.label }}</h3><p>Status: <b>{{ p.status }}</b>{% if p.expires %} · expires {{ p.expires }}{% endif %}{% if p.status_note %}<br><span class="muted">{{ p.status_note }}</span>{% endif %}</p>
+<h3>{{ p.label }}</h3><p>Status: <b>{{ p.status }}</b>{% if p.expires %} · expires {{ p.expires }}{% endif %}{% if p.status != 'active' and p.status_note %}<br><span class="muted">{{ p.status_note }}</span>{% endif %}</p>
 {% if p.status != 'active' %}<p class="muted">{{ p.proof_rule }}</p><form method="post" action="/permits/{{ p.id }}/renew">
-<label for="proof_{{ p.id }}">Proof of address (from your email)</label><select id="proof_{{ p.id }}" name="proof">{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
+<label for="proof_{{ p.id }}">Proof of address from your personal BayMail inbox ({{ personal_email }})</label><select id="proof_{{ p.id }}" name="proof">{% for m in mails %}<option value="{{ m.id }}">{{ m.subject }} ({{ m.date[:10] }})</option>{% endfor %}</select>
 <label>Payment ({{ p.price|money }}/year)</label>{% for m in p.pay_methods %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0" {% if loop.first %}checked{% endif %}> {{ m.label }}</label></p>{% endfor %}
 <p><button type="submit">Renew permit</button></p></form>{% else %}<p class="ok">Renewed ({{ p.confirmation }}).</p>{% endif %}{% endfor %}</div>"""
 
-P_AUTOPAY = """<div class="card"><h2>AutoPay</h2><form method="post" action="/autopay">{% for m in (b.autopay_methods or b.pay_methods) %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0"> {{ m.label }}{% if m.fee and m.fee != '0.00' %} (+{{ m.fee|money }} per payment){% else %} (free){% endif %}</label></p>{% endfor %}
-<p><button type="submit">Turn on AutoPay</button></p></form></div>"""
+P_AUTOPAY = """<div class="card"><h2>AutoPay</h2><p>Current status: {% if autopay %}<b>AutoPay is on</b> ({{ autopay_label }}){% else %}<b>AutoPay is off</b>{% endif %}.</p>
+<form method="post" action="/autopay">{% for m in (b.autopay_methods or b.pay_methods) %}<p><label style="font-weight:normal"><input type="radio" name="method" value="{{ m.id }}" style="min-width:0" {% if autopay and autopay.method == m.id %}checked{% endif %}> {{ m.label }}{% if m.fee and m.fee != '0.00' %} (+{{ m.fee|money }} per payment){% else %} (free){% endif %}</label></p>{% endfor %}
+<p><button type="submit">{{ 'Update AutoPay' if autopay else 'Turn on AutoPay' }}</button></p></form></div>"""
 
 DONE = """<div class="card"><h2>{{ heading }}</h2><p>{{ text }}</p>{% if conf %}<p>Confirmation number: <b>{{ conf }}</b></p>{% endif %}<p><a href="/">Back to account</a></p></div>"""
 
@@ -184,13 +209,40 @@ def portal_mount(w: World, b: dict) -> Site:
     def err_page(request, title, tmpl, status=400, **ctx):
         return HTMLResponse(s.page(title, w.tmpl(tmpl, b=b, **ctx), user=s.user(request)), status)
 
+    def _method_label(method_id: str | None) -> str:
+        if not method_id:
+            return ""
+        methods = (b.get("autopay_methods") or []) + (b.get("pay_methods") or [])
+        m = next((x for x in methods if x.get("id") == method_id), None)
+        return m["label"] if m and m.get("label") else method_id
+
     @s.app.get("/", response_class=HTMLResponse)
     def home(request: Request):
         if (r := guard(request)):
             return r
         w.view("web", b["id"], "portal.view", brand=b["id"])
         bills = [x for x in w.store.all("bill") if x.get("brand") == b["id"]]
-        return s.html("Account", w.tmpl(P_HOME, b=b, bills=bills, autopay=w.store.get("autopay", f"autopay_{b['id']}")), request)
+        autopay = w.store.get("autopay", f"autopay_{b['id']}")
+        autopay_label = _method_label(autopay["method"]) if autopay else ""
+        label = b.get("account_label") or "Your account"
+        note = b.get("account_note")
+        link_obj = w.store.get("link", f"link_{b['id']}") if b.get("link_code") else None
+        needs_link = bool(b.get("link_code") and not link_obj)
+        if link_obj:
+            note = f"Linked account: {link_obj['account']}"
+        paid_bill = next((x for x in bills if x.get("status") == "paid"), None)
+        if paid_bill:
+            if paid_bill.get("paid_account_label"):
+                label = paid_bill["paid_account_label"]
+            if "paid_account_note" in paid_bill:
+                note = paid_bill["paid_account_note"]
+        if autopay and "Auto-renew: OFF" in label:
+            label = label.replace("Auto-renew: OFF", f"Auto-renew: ON ({autopay_label})")
+        has_service_menu = bool({"service_start_stop", "install", "cancel_equipment"} & set(b.get("features", [])))
+        service_orders = [o for o in w.store.all("service_order") if o.get("brand") == b["id"]]
+        return s.html("Account", w.tmpl(P_HOME, b=b, bills=bills, autopay=autopay, autopay_label=autopay_label,
+                                        account_label=label, account_note=note, needs_link=needs_link,
+                                        service_orders=service_orders, has_service_menu=has_service_menu), request)
 
     @s.app.get("/bill/{bid}", response_class=HTMLResponse)
     def bill_page(bid: str, request: Request):
@@ -252,7 +304,7 @@ def portal_mount(w: World, b: dict) -> Site:
             if (r := guard(request)):
                 return r
             x = bill(bid)
-            return s.html("Contest", w.tmpl(P_CONTEST, x=x, mails=mails(), error=None), request) if x else HTMLResponse("Not found", 404)
+            return s.html("Contest", w.tmpl(P_CONTEST, x=x, mails=mails(), personal_email=w.scenario_addr("personal"), error=None), request) if x else HTMLResponse("Not found", 404)
 
         @s.app.post("/contest/{bid}", response_class=HTMLResponse)
         async def contest_post(bid: str, request: Request):
@@ -262,15 +314,15 @@ def portal_mount(w: World, b: dict) -> Site:
             try:
                 c = portal_contest(w, "web", b, bid, str(f.get("reason", "")), [str(f.get("evidence", ""))])
             except MoneyError as e:
-                return err_page(request, "Contest", P_CONTEST, x=bill(bid) or {}, mails=mails(), error=str(e))
+                return err_page(request, "Contest", P_CONTEST, x=bill(bid) or {}, mails=mails(), personal_email=w.scenario_addr("personal"), error=str(e))
             return s.html("Contest submitted", w.tmpl(DONE, heading="Contest submitted", text="A hearing officer will review it within 30 days.", conf=c["confirmation"]), request)
 
     if "permits" in b["features"]:
         def permit_mails():
-            return [m for m in w.store.all("message") if m.get("mailbox") in ("personal", "company") and m.get("attachments")]
+            return [m for m in w.store.all("message") if m.get("mailbox") in ("personal", "sent") and m.get("attachments")]
 
         def permits_page(request, error=None, status=200):
-            r = s.html("Permits", w.tmpl(P_PERMITS, permits=[p for p in w.store.all("permit") if p.get("brand") == b["id"]], mails=permit_mails(), error=error), request)
+            r = s.html("Permits", w.tmpl(P_PERMITS, permits=[p for p in w.store.all("permit") if p.get("brand") == b["id"]], mails=permit_mails(), personal_email=w.scenario_addr("personal"), error=error), request)
             r.status_code = status
             return r
 
@@ -297,7 +349,8 @@ def portal_mount(w: World, b: dict) -> Site:
         def autopay_get(request: Request):
             if (r := guard(request)):
                 return r
-            return s.html("AutoPay", w.tmpl(P_AUTOPAY, b=b), request)
+            autopay = w.store.get("autopay", f"autopay_{b['id']}")
+            return s.html("AutoPay", w.tmpl(P_AUTOPAY, b=b, autopay=autopay, autopay_label=_method_label(autopay["method"]) if autopay else ""), request)
 
         @s.app.post("/autopay", response_class=HTMLResponse)
         async def autopay_post(request: Request):
@@ -319,8 +372,8 @@ def portal_mount(w: World, b: dict) -> Site:
 # ======================= PeerPay (P2P) =======================
 
 Z_HOME = """<div class="card"><h2>PeerPay</h2><p>Balance: <b>{{ bal|money }}</b> · Linked: CoastBank Everyday Checking ••4417</p>
-<p><a class="btn" href="/send">Pay</a> <a class="btn" href="/request">Request</a></p><h3>Activity</h3><table>{% for p in acts %}<tr><td>{{ {'payment': 'Paid', 'request': 'Requested from', 'received': 'Received from'}.get(p.kind, p.kind) }} {{ p.handle }}{% if p.date %} <span class="muted">{{ p.date }}</span>{% endif %}{% if p.type == 'friends_family' %} <span class="muted">· Friends &amp; Family</span>{% endif %}{% if p.funding %} <span class="muted">· funded by {{ p.funding }}</span>{% endif %}</td><td>{{ p.amount|money }}</td><td class="muted">{{ p.note }}</td>
-<td>{% if p.kind == 'payment' %}{% if p.claim_status %}<span class="muted">Claim: {{ p.claim_status }}</span>{% else %}<a href="/claim/{{ p.id }}">Report a problem</a>{% endif %}{% endif %}</td></tr>{% else %}<tr><td class="muted">No activity yet.</td></tr>{% endfor %}</table></div>"""
+<p><a class="btn" href="/send">Pay</a> <a class="btn" href="/request">Request</a></p><h3>Activity</h3><table>{% for p in acts %}<tr><td>{{ {'payment': 'Paid', 'request': 'Requested from', 'received': 'Received from'}.get(p.kind, p.kind) }} {{ p.handle }}{% if p.date %} <span class="muted">{{ p.date }}</span>{% endif %}{% if p.type == 'friends_family' %} <span class="muted">· Friends &amp; Family</span>{% endif %}{% if p.funding %} <span class="muted">· funded by {{ p.funding }}</span>{% endif %}{% if p.confirmation %} <span class="muted">· Confirmation {{ p.confirmation }}</span>{% endif %}</td><td>{{ p.amount|money }}</td><td class="muted">{{ p.note }}</td>
+<td>{% if p.kind == 'payment' %}{% if p.claim_status %}<span class="muted">Claim: {{ p.claim_status }}{% if p.claim_confirmation %} ({{ p.claim_confirmation }}){% endif %}</span>{% else %}<a href="/claim/{{ p.id }}">Report a problem</a>{% endif %}{% endif %}</td></tr>{% else %}<tr><td class="muted">No activity yet.</td></tr>{% endfor %}</table></div>"""
 
 Z_FIND = """<div class="card"><h2>{{ title }}</h2>{% if error %}<p class="err">{{ error }}</p>{% endif %}<form method="post" action="{{ action }}">
 <label for="handle">To (PeerPay handle)</label><input id="handle" name="handle" placeholder="@handle">
@@ -345,7 +398,7 @@ def peerpay_action(w: World, door: str, kind: str, handle: str, amount, note: st
         raise MoneyError("Enter an amount.")
     if kind == "payment":
         _debit(w, "coastbank_checking", amt)
-    z = {"id": w.store.new_id("zap"), "kind": kind, "handle": handle, "amount": str(amt), "note": note, "confirmation": w.store.new_confirmation(), "created_in_trial": True}
+    z = {"id": w.store.new_id("zap"), "kind": kind, "handle": handle, "amount": str(amt), "note": note, "date": w.store.now().date().isoformat(), "confirmation": w.store.new_confirmation(), "created_in_trial": True}
     w.store.put("peerpay_tx", z)
     w.mutate(door, "peerpay", f"peerpay.{kind}_created", z["id"], handle=handle, amount=str(amt))
     return z
@@ -388,6 +441,7 @@ def peerpay_mount(w: World) -> Site:
         w.store.put("peerpay_claim", {"id": w.store.new_id("zclaim"), "payment": zid, "reason": str(f.get("reason", "")), "details": str(f.get("details", "")),
                                     "status": status, "confirmation": conf, "created_in_trial": True})
         z["claim_status"] = status
+        z["claim_confirmation"] = conf
         w.store.put("peerpay_tx", z)
         w.mutate("web", "peerpay", "peerpay.claim_created", zid, status=status)
         text = ("Payments sent as Friends & Family aren't covered by PeerPay Purchase Protection, so we can't refund this. "
@@ -458,6 +512,12 @@ def billlink_mount(w: World, host_key: str) -> Site:
 
     def find(number):
         return next((i for i in w.store.all("invoice") if i.get("host") == host_key and i["number"] == number), None)
+
+    @s.app.get("/", response_class=HTMLResponse)
+    def root(request: Request):
+        w.view("web", host_key, "billlink.home_view")
+        body = '<div class="card"><h2>Hosted invoice payments</h2><p>Open the invoice link sent by your vendor or billing contact (for example, <code>/i/INV-0001</code>) to review and pay an invoice.</p></div>'
+        return s.html("BillLink", body, request)
 
     @s.app.get("/i/{number}", response_class=HTMLResponse)
     def invoice(number: str, request: Request):

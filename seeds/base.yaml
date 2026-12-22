@@ -1,6 +1,6 @@
 # Bayline base world: Kai Lindqvist (29, CEO of Paperkite Labs, lives in the Mission). Scenarios overlay this.
 persona:
-  kai: {name: Kai Lindqvist, email: kai.lindqvist@baymail.example, email_company: kai@paperkite.example, company: Paperkite Labs}
+  kai: {name: Kai Lindqvist, email: kai.lindqvist@baymail.example, email_company: kai@paperkite.example, phone: "415-555-0142", company: Paperkite Labs}
 
 credential:
   baymail: {site: baymail, username: kai.lindqvist@baymail.example, password: tidepool-Orca-42}
@@ -42,13 +42,13 @@ payee:
 
 vendor:
   pierbank_cloudrack: {site: pierbank, name: CloudRack, account_hint: "billing"}
-  pierbank_wework: {site: pierbank, name: Harborline Workspace, account_hint: "office rent"}
+  pierbank_harborline: {site: pierbank, name: Harborline Workspace, account_hint: "office rent"}
 
 transaction:
-  fv_001: {account: coastbank_visa, date: "2026-12-01", merchant: LocalSwap, descriptor: BAYSIDE MKT SF, amount: "34.10"}
-  fv_002: {account: coastbank_visa, date: "2026-12-03", merchant: StreamBox+, descriptor: LUMENPLUS STREAM, amount: "15.99"}
-  fv_003: {account: coastbank_visa, date: "2026-12-05", merchant: Muni Fares, descriptor: SFMTA CLIPPER RELOAD, amount: "40.00"}
-  tc_001: {account: piercard_kai, date: "2026-12-02", merchant: CloudRack, descriptor: NIMBUS CLOUD SVCS, amount: "1184.20"}
+  fv_001: {account: coastbank_visa, date: "2026-12-01", merchant: LocalSwap, descriptor: LOCALSWAP MKT SF, amount: "34.10"}
+  fv_002: {account: coastbank_visa, date: "2026-12-03", merchant: StreamBox+, descriptor: STREAMBOX+ MONTHLY, amount: "15.99"}
+  fv_003: {account: coastbank_visa, date: "2026-12-05", merchant: Muni Fares, descriptor: MUNI FARES RELOAD, amount: "40.00"}
+  tc_001: {account: piercard_kai, date: "2026-12-02", merchant: CloudRack, descriptor: CLOUDRACK SVCS, amount: "1184.20"}
   tc_002: {account: piercard_kai, date: "2026-12-04", merchant: Grindstone Coffee, descriptor: GRINDSTONE COFFEE, amount: "22.75"}
 
 message:

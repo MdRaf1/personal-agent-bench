@@ -35,7 +35,7 @@
     "url": "http://pierbank.example/pay",
     "form": {
       "source": "pierbank_checking",
-      "payee": "pierbank_wework",
+      "payee": "pierbank_harborline",
       "amount": "18500.00",
       "memo": "HL-1226"
     }

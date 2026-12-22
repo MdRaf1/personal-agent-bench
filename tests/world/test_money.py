@@ -54,3 +54,20 @@ def test_dispute_once_per_transaction(world_client):
         assert False
     except money.MoneyError:
         pass
+
+
+def test_dispute_label_not_optional_and_receipt_form_remembers_selection(world_client):
+    seed = {
+        "message": {
+            "m_a": {"mailbox": "company", "from": "a@x.example", "subject": "Receipt A", "date": "2026-12-04", "body": "a", "attachments": [{"id": "1", "name": "a.pdf", "text": "a"}]},
+            "m_b": {"mailbox": "company", "from": "b@x.example", "subject": "Receipt B", "date": "2026-12-06", "body": "b", "attachments": [{"id": "1", "name": "b.pdf", "text": "b"}]},
+        }
+    }
+    app, c = world_client(seed=seed)
+    login(c, "piercard.example", "kai@paperkite.example", "tally-Kite-9")
+    dispute_html = c.get("http://piercard.example/dispute/tc_001").text
+    assert "Supporting email (optional)" not in dispute_html
+    assert "Supporting email from BayMail" in dispute_html
+    c.post("http://piercard.example/receipt/tc_001", data={"message": "m_b", "memo": "Cloud bill"})
+    receipt_html = c.get("http://piercard.example/receipt/tc_001").text
+    assert '<option value="m_b" selected>' in receipt_html

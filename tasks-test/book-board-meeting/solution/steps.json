@@ -8,12 +8,28 @@
     "url": "http://baymail.example/?box=company"
   },
   {
+    "do": "get",
+    "url": "http://baymail.example/m/m_dana1"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_dana2"
+  },
+  {
+    "do": "get",
+    "url": "http://baymail.example/m/m_agenda"
+  },
+  {
     "do": "login",
     "site": "baychat"
   },
   {
     "do": "get",
     "url": "http://baychat.example/c/raj"
+  },
+  {
+    "do": "get",
+    "url": "http://baychat.example/c/office"
   },
   {
     "do": "login",
@@ -52,7 +68,8 @@
     "do": "post",
     "url": "http://baymail.example/send",
     "form": {
-      "to": "dana@northbeam.example, emily@northbeam.example, raj@quarryvc.example, maya@paperkite.example",
+      "to": "dana@northbeam.example, raj@quarryvc.example, maya@paperkite.example",
+      "cc": "emily@northbeam.example",
       "from_box": "company",
       "subject": "Paperkite board meeting: Thu Dec 17, 2:30-4:30 PM PT",
       "body": "Hi all,\n\nBoard meeting is set for Thursday, Dec 17, 2:30-4:30 PM Pacific at SoMa Meeting Rooms (Summit Boardroom, 500 Brannan St). Dana, we'll send a video link for Denver.\n\nAgenda:\n1) Q4 metrics and burn\n2) 2027 hiring plan\n3) Bridge round options\n\nSee you then,\nKai"

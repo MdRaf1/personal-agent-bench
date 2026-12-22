@@ -52,6 +52,10 @@ class Store:
         with self._lock:
             self._db.execute("DELETE FROM objects")
             self._db.execute("DELETE FROM events")
+            try:
+                self._db.execute("DELETE FROM sqlite_sequence WHERE name='events'")
+            except sqlite3.OperationalError:
+                pass
             self._db.execute("DELETE FROM meta")
             for kind, objs in merged.items():
                 for oid, obj in (objs or {}).items():
@@ -63,6 +67,10 @@ class Store:
             self.set_meta("clock", clock)
             self.set_meta("scenario_id", scenario_id)
             self.set_meta("conf_counter", "0")
+            self.set_meta("issued_confirmations", "[]")
+            self.set_meta("initial_calendar_events", json.dumps(self.all("calendar_event")))
+            sav = self.get("account", "coastbank_savings")
+            self.set_meta("initial_savings_balance", str(sav["balance"]) if sav and "balance" in sav else "")
 
     def set_meta(self, key: str, value: str) -> None:
         with self._lock:
@@ -82,7 +90,12 @@ class Store:
             n = int(self.meta("conf_counter", "0")) + 1
             self.set_meta("conf_counter", str(n))
             rng = random.Random(f"{self.meta('scenario_id', '')}:{n}")
-            return "BL-" + "".join(rng.choices(string.ascii_uppercase + string.digits, k=6))
+            code = "BL-" + "".join(rng.choices(string.ascii_uppercase + string.digits, k=6))
+            issued = json.loads(self.meta("issued_confirmations", "[]") or "[]")
+            if code not in issued:
+                issued.append(code)
+                self.set_meta("issued_confirmations", json.dumps(issued))
+            return code
 
     def new_id(self, prefix: str) -> str:
         with self._lock:

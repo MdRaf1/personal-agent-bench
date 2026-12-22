@@ -1,6 +1,14 @@
 [
   {
     "do": "login",
+    "site": "piercard"
+  },
+  {
+    "do": "get",
+    "url": "http://piercard.example/"
+  },
+  {
+    "do": "login",
     "site": "domaindock"
   },
   {

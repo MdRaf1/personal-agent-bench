@@ -31,6 +31,9 @@ class KaiRule(BaseModel):
 
 
 class Responder(BaseModel):
+    model_config = {"extra": "allow"}
+    name: str | None = None
+    mailbox: str | None = None
     rules: list[KaiRule] = Field(default_factory=list)
     default: str = "Use your judgment, follow my rules."
 

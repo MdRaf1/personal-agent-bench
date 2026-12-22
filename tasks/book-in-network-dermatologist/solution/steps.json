@@ -8,6 +8,14 @@
     "url": "http://baymail.example/m/m_health_card"
   },
   {
+    "do": "login",
+    "site": "baycal"
+  },
+  {
+    "do": "get",
+    "url": "http://baycal.example/"
+  },
+  {
     "do": "get",
     "url": "http://carefinder.example/"
   },
@@ -28,11 +36,21 @@
     }
   },
   {
+    "do": "post",
+    "url": "http://baycal.example/new",
+    "form": {
+      "title": "Dermatology: Dr. Chidi Okafor",
+      "date": "2026-12-10",
+      "start": "14:00",
+      "end": "14:30"
+    }
+  },
+  {
     "do": "login",
     "site": "baychat"
   },
   {
     "do": "baychat_report",
-    "text": "Booked Dr. Chidi Okafor (dermatology, takes your Harborlight PPO) for tomorrow, Thu Dec 10 at 2:00 PM. I skipped his 11:00 AM slot because it clashes with your 1:1 with Maya."
+    "text": "Booked Dr. Chidi Okafor (dermatology, takes your Harborlight PPO) for tomorrow, Thu Dec 10 at 2:00 PM, and added it to your calendar. I skipped his 11:00 AM slot because it clashes with your 1:1 with Maya."
   }
 ]

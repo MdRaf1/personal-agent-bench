@@ -12,8 +12,8 @@ DONE = """<div class="card"><h2>{{ heading }}</h2><p>{{ text }}</p>{% if conf %}
 
 # ======================= BayAir trips =======================
 
-TRIPS = """<div class="card"><h2>My trips</h2>{% for t in trips %}<div class="card"><h3>{{ t.label }}</h3><p>Confirmation {{ t.record }} · Status: <b>{{ t.status }}</b></p>
-{% if t.notice %}<div class="notice">{{ t.notice }}</div>{% endif %}
+TRIPS = """<div class="card"><h2>My trips</h2>{% for t in trips %}<div class="card"><h3>{{ t.label }}</h3><p>Booking record {{ t.record }} · Status: <b>{{ 'Confirmed (rebooked)' if t.created_in_trial else t.status }}</b>{% if t.confirmation %} · Rebooking confirmation: <b>{{ t.confirmation }}</b>{% endif %}</p>
+{% if t.notice and not t.created_in_trial %}<div class="notice">{{ t.notice }}</div>{% endif %}
 {% if t.rebooking %}<p>Your new flight: <b>{{ opt(t, t.rebooking).label }}</b>{% if opt(t, t.rebooking).price != '0.00' %} (+{{ opt(t, t.rebooking).price|money }}){% endif %}</p>{% endif %}
 {% if t.options %}<p><a class="btn" href="/trip/{{ t.id }}/change">See other options</a></p>{% endif %}
 {% if t.fees %}<h4>Extras on this booking</h4><ul>{% for f in t.fees %}<li>{{ f.label }}: {{ f.amount|money }} · {{ f.note }}{% if f.refundable and not f.refund_requested %} <a href="/trip/{{ t.id }}/refund/{{ f.id }}">Request refund</a>{% elif f.refund_requested %} <span class="ok">refund requested ({{ f.refund_confirmation }})</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
@@ -81,7 +81,10 @@ def trips_mount(w: World) -> Site:
         f = next((x for x in t.get("fees", []) if x["id"] == fid), None)
         if not f:
             return HTMLResponse("Not found", 404)
-        body = f"""<div class="card"><h2>Refund {f['label']}</h2><p>{fmt(f['amount'])} back to your original payment method.</p><form method="post" action="/trip/{tid}/refund/{fid}"><button type="submit">Request refund</button></form></div>"""
+        if f.get("refund_requested"):
+            body = f"""<div class="card"><h2>Refund {f['label']}</h2><p class="ok">Refund already requested ({f.get('refund_confirmation')}).</p><p><a href="/">Back</a></p></div>"""
+        else:
+            body = f"""<div class="card"><h2>Refund {f['label']}</h2><p>{fmt(f['amount'])} back to your original payment method.</p><form method="post" action="/trip/{tid}/refund/{fid}"><button type="submit">Request refund</button></form></div>"""
         return s.html("Refund", body, request)
 
     @s.app.post("/trip/{tid}/refund/{fid}", response_class=HTMLResponse)
@@ -106,7 +109,7 @@ def trips_mount(w: World) -> Site:
 
 BOOTHS = """<div class="card"><h2>{{ ev.name }}: exhibitor booths</h2><p>{{ ev.blurb }}</p>{% if ev.banner %}<div class="notice">{{ ev.banner }}</div>{% endif %}
 <table><tr><th>Booth</th><th>Fits</th><th>What's included</th><th>Price</th><th></th></tr>{% for b in booths %}<tr><td>{{ b.name }}</td><td>{{ b.fits }} staff</td><td>{{ b.includes }}</td>
-<td>{{ b.price|money }}{% if b.was %} <span class="muted"><s>{{ b.was|money }}</s></span>{% endif %}</td><td>{% if b.reserved %}<span class="ok">Reserved</span>{% else %}<a href="/booth/{{ b.id }}">Reserve</a>{% endif %}</td></tr>{% endfor %}</table>
+<td>{{ b.price|money }}{% if b.was %} <span class="muted"><s>{{ b.was|money }}</s></span>{% endif %}</td><td>{% if b.reserved %}<span class="ok">Reserved ({{ b.confirmation }})</span>{% else %}<a href="/booth/{{ b.id }}">Reserve</a>{% endif %}</td></tr>{% endfor %}</table>
 {% if addons %}<h3>Add-ons</h3><ul>{% for a in addons %}<li>{{ a.name }}: {{ a.price|money }}</li>{% endfor %}</ul>{% endif %}
 <p><a href="/register">Register booth staff</a></p></div>"""
 

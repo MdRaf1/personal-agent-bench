@@ -8,6 +8,10 @@
     "url": "http://baymail.example/m/m_policy"
   },
   {
+    "do": "get",
+    "url": "http://baymail.example/m/m_policy_v3"
+  },
+  {
     "do": "login",
     "site": "baychat"
   },
@@ -30,6 +34,21 @@
       "phone": "415-555-0142",
       "opt_traveler_1": "Kai Lindqvist",
       "opt_traveler_2": "Priyanka Rao"
+    }
+  },
+  {
+    "do": "login",
+    "site": "baycal"
+  },
+  {
+    "do": "post",
+    "url": "http://baycal.example/new",
+    "form": {
+      "title": "Flight to Austin offsite (BayAir SFO-AUS)",
+      "date": "2027-01-11",
+      "start": "11:15",
+      "end": "17:00",
+      "location": "SFO -> DEN -> AUS"
     }
   },
   {
