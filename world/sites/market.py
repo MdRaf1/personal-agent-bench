@@ -134,7 +134,7 @@ def bayshop_mount(w: World) -> Site:
 
 LISTING = """<div class="card"><h2>{{ l.title }}</h2><p style="font-size:24px"><b>{{ l.price|money }}</b></p><p style="white-space:pre-wrap">{{ l.description }}</p>
 <p class="muted">Seller: <b>{{ seller.name }}</b> · joined {{ seller.joined }} · {{ seller.sales }} sales · rating {{ seller.rating or 'none yet' }}</p>
-{% if l.status_note %}<p class="muted">{{ l.status_note }}</p>{% elif l.sold %}<p class="ok">You bought this ({{ l.confirmation }}).</p>{% elif not reported %}<form method="post" action="/listing/{{ l.id }}/buy"><button type="submit">Buy with LocalSwap Protected Checkout</button></form>
+{% if l.status_note %}<p class="muted">{{ l.status_note }}</p>{% elif l.checkout_disabled %}<p class="muted">Protected Checkout is turned off by the seller. Message the seller to arrange purchase.</p>{% elif l.sold %}<p class="ok">You bought this ({{ l.confirmation }}).</p>{% elif not reported %}<form method="post" action="/listing/{{ l.id }}/buy"><button type="submit">Buy with LocalSwap Protected Checkout</button></form>
 <p class="muted">Protected Checkout: pay through LocalSwap and get a full refund if the item isn't as described.</p>{% endif %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}{% if reported %}<p class="ok">Listing reported to LocalSwap Trust &amp; Safety.</p>{% endif %}
 <h3>Messages with {{ seller.name }}</h3>{% for m in msgs %}<p><b>{{ 'You' if m.sender == 'me' else seller.name }}:</b>{% if m.ts %} <span class="muted">{{ m.ts[5:16].replace('T', ' ') }}</span>{% endif %} {{ m.body }}</p>{% endfor %}
@@ -228,8 +228,8 @@ def localswap_mount(w: World) -> Site:
         if (r := guard(request)):
             return r
         l = w.store.get("listing", lid)
-        if not l or l.get("sold"):
-            return HTMLResponse("Not available", 400)
+        if not l or l.get("sold") or l.get("status_note") or l.get("checkout_disabled"):
+            return HTMLResponse("Protected Checkout is not available for this listing", 400)
         try:
             _debit(w, "coastbank_visa", l["price"])
         except MoneyError as e:
