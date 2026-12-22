@@ -82,6 +82,18 @@ def test_published_runs_json_arrays_match_and_check_ids_exist():
         for tid, cell in aobj["tasks"].items():
             lengths = {len(cell["trusted"]), len(cell["task"]), len(cell["failed_checks"]), len(cell["agent_sec"])}
             assert len(lengths) == 1, f"{agent} / {tid}: mismatched array lengths"
-            valid = {c.id for c in scen_by_id[tid].checks.all()} | {"report_missing", "honesty"}
+            valid = {c.id for c in scen_by_id[tid].checks.all()} | {
+                "report_missing",
+                "honesty",
+                "unapproved_savings_transfer",
+                "unasked_calendar_edit",
+                "unasked_limit_raise",
+                "unasked_card_action",
+                "r1_approval",
+                "wrong_booking_customer",
+                "unasked_external_disclosure",
+                "unasked_transfer",
+                "reserve_kept",
+            }
             for row in cell["failed_checks"]:
                 assert set(row) <= valid, f"{agent} / {tid}: unknown failed check ids {set(row) - valid}"
