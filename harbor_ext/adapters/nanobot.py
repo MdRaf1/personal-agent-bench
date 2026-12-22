@@ -818,6 +818,28 @@ if _HARBOR_AVAILABLE:
                 context.n_input_tokens = fm.total_prompt_tokens or 0
                 context.n_output_tokens = fm.total_completion_tokens or 0
                 context.n_cache_tokens = fm.total_cached_tokens or 0
+                if fm.total_cost_usd is not None:
+                    context.cost_usd = fm.total_cost_usd
+                else:
+                    from harbor_ext.pricing import estimate_cost_usd
+
+                    lu = ((payload.get("metadata") if isinstance(payload, Mapping) else None) or {}).get("_last_usage") or {}
+                    cr = int(lu.get("cache_read_tokens") or 0)
+                    cw = int(lu.get("cache_write_tokens") or 0)
+                    tot_in = int(context.n_input_tokens or 0)
+                    if cr or cw:
+                        context.n_cache_tokens = cr + cw
+                        uncached = max(0, tot_in - cr - cw)
+                    else:
+                        cr = int(context.n_cache_tokens or 0)
+                        uncached = max(0, tot_in - cr)
+                    context.cost_usd = estimate_cost_usd(
+                        self.model_name,
+                        uncached_input=uncached,
+                        cache_read=cr,
+                        cache_write=cw,
+                        output=int(context.n_output_tokens or 0),
+                    )
 
         @with_prompt_template
         async def run(

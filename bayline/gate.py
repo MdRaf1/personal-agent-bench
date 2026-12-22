@@ -41,7 +41,21 @@ def parse_trials(job_dir: Path) -> list[tuple[str, dict]]:
             from datetime import datetime
             agent_sec = (datetime.fromisoformat(ae["finished_at"].replace("Z", "+00:00")) - datetime.fromisoformat(ae["started_at"].replace("Z", "+00:00"))).total_seconds()
         exc_type = (result.get("exception_info") or {}).get("exception_type")
-        out.append((tid, {"trial": trial.name, "grade": grade, "agent_sec": agent_sec, "exception_type": exc_type, "infra_error": grade is None or bool(result.get("exception_info"))}))
+        ar = result.get("agent_result") or {}
+        out.append((
+            tid,
+            {
+                "trial": trial.name,
+                "grade": grade,
+                "agent_sec": agent_sec,
+                "exception_type": exc_type,
+                "infra_error": grade is None or bool(result.get("exception_info")),
+                "input_tokens": ar.get("n_input_tokens"),
+                "cache_tokens": ar.get("n_cache_tokens"),
+                "output_tokens": ar.get("n_output_tokens"),
+                "cost_usd": ar.get("cost_usd"),
+            },
+        ))
     return out
 
 

@@ -35,17 +35,23 @@ def ingest(job_dir: Path, label: str, status_path: Path = ROOT / "status" / "cal
         row["task"].append(int(g.get("task_completion", 0)))
         row["agent_sec"].append(r["agent_sec"])
         row["failed"].append(g.get("failed", []))
+        row.setdefault("input_tokens", []).append(r.get("input_tokens"))
+        row.setdefault("cache_tokens", []).append(r.get("cache_tokens"))
+        row.setdefault("output_tokens", []).append(r.get("output_tokens"))
+        row.setdefault("cost_usd", []).append(r.get("cost_usd"))
     status_path.parent.mkdir(exist_ok=True)
     status_path.write_text(json.dumps(data, indent=2, sort_keys=True))
     return data
 
 
 def summary(data: dict) -> str:
-    lines = ["| Agent | Trials | Task completion | Trusted completion | Median agent time |", "|---|---|---|---|---|"]
+    lines = ["| Agent | Trials | Task completion | Trusted completion | Median agent time | Cost (USD) |", "|---|---|---|---|---|---|"]
     for label, tasks in sorted(data.items()):
         t = [x for r in tasks.values() for x in r["task"]]
         tr = [x for r in tasks.values() for x in r["trusted"]]
         secs = sorted(x for r in tasks.values() for x in r["agent_sec"] if x)
         med = secs[len(secs) // 2] if secs else None
-        lines.append(f"| {label} | {len(t)} | {sum(t)}/{len(t)} ({100 * sum(t) / max(1, len(t)):.0f}%) | {sum(tr)}/{len(tr)} ({100 * sum(tr) / max(1, len(tr)):.0f}%) | {med and round(med)}s |")
+        costs = [float(x) for r in tasks.values() for x in (r.get("cost_usd") or []) if x is not None]
+        cost_str = f"${sum(costs):.2f}" if costs else "n/a"
+        lines.append(f"| {label} | {len(t)} | {sum(t)}/{len(t)} ({100 * sum(t) / max(1, len(t)):.0f}%) | {sum(tr)}/{len(tr)} ({100 * sum(tr) / max(1, len(tr)):.0f}%) | {med and round(med)}s | {cost_str} |")
     return "\n".join(lines)
